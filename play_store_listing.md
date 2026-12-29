@@ -1,6 +1,6 @@
-# 골프 뽑기 (Golf Bbopgi) — Play Store listing (v1.0.1)
+# 골프 뽑기 (Golf Bbopgi) — Play Store listing (v1.0.2)
 
-**App ID:** `com.hosungna.golfbbopgi` · **Category:** Sports · **Price:** Free with ads · **Version:** 1.0.1 (versionCode 2)
+**App ID:** `com.hosungna.golfbbopgi` · **Category:** Sports · **Price:** Free with ads · **Version:** 1.0.2 (versionCode 3)
 
 ## App name (30 chars max)
 - Korean: `골프 뽑기 - 색깔 뽑기 골프 내기` (19 chars)
@@ -19,7 +19,7 @@
 [게임 방법]
 • 빨강 2 · 초록 2 · 검정 조커 1, 5개의 막대 중 4개를 뽑습니다.
 • 2빨강 vs 2초록, 또는 조커가 뽑히면 1명뿐인 팀에 조커가 합류합니다.
-• 조커를 뽑은 플레이어는 조커 점수(버디 -1 / 파 0 / 보기 +1 / 더블 +2)로 표시됩니다.
+• 조커를 뽑은 플레이어는 조커 점수(버디 -1 / 파 0 / 보기 +1 / 더블 +2 / 트리플 +3 / 쿼드 +4 / 양파 +5)로 표시됩니다.
 • 조커 점수는 뽑기 전·후 언제든 바꿀 수 있고, 바꾸는 즉시 화면에 반영됩니다.
 • 뽑는 순간 팀 편성(🔴 빨강팀 VS 🟢 초록팀)이 한 줄로 크게 표시됩니다.
 
@@ -46,7 +46,7 @@ No setup, no hole-by-hole scores. Just check the names and tap Draw.
 HOW IT PLAYS
 • Draw 4 of 5 sticks: Red, Red, Green, Green, Black Joker.
 • Two Reds vs two Greens. If the Black Joker is drawn, the Joker joins the team with a single stick.
-• The Joker player shows the chosen Joker score (Birdie -1, Par 0, Bogey +1 or Double +2).
+• The Joker player shows the chosen Joker score (Birdie -1, Par 0, Bogey +1, Double +2, Triple +3, Quad +4 or Double Par +5).
 • Change the Joker score before or after any draw — the screen updates instantly.
 • Teams show up right away in one clear line: 🔴 Red team VS 🟢 Green team.
 
