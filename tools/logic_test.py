@@ -1,30 +1,52 @@
 #!/usr/bin/env python3
-"""Python mirror + unit tests for golfbbopgi-repo GameLogic.kt (v1.0.1).
+"""Python mirror + unit tests for golfbbopgi-repo GameLogic.kt (v1.0.2).
 
 Run:  python3 tools/logic_test.py
 
 Every function below mirrors the Kotlin function of the same name in
 app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt so the 5-stick draw,
-2v2 team pairing with the Joker joining the solo color, the Joker score
-labels/pill, the last-10 history and the settings/history JSON can be
-verified independently.
+2v2 team pairing with the Joker joining the solo color, the 7 Joker score
+options (Birdie -1 … Quad +4, 양파 +5), the last-10 history and the
+settings/history JSON can be verified independently.
 """
 import itertools
 import json
+import os
 import random
+import re
 import sys
+import xml.etree.ElementTree as ET
 
 PLAYER_COUNT = 4
 HISTORY_MAX = 10
+MIN_JOKER_SCORE = -1
+MAX_JOKER_SCORE = 5  # 양파 +5 (Double Par +5)
+DOUBLE_PAR_JOKER_SCORE = MAX_JOKER_SCORE
 DEFAULT_JOKER_SCORE = 1
 RED, GREEN, JOKER = "R", "G", "J"
 STICK_POOL = [RED, RED, GREEN, GREEN, JOKER]
-JOKER_SCORE_OPTIONS = [-1, 0, 1, 2]
+JOKER_SCORE_OPTIONS = [-1, 0, 1, 2, 3, 4, 5]
 
-# Mirror of jokerScoreLabelRes() → string resource key
-JOKER_LABEL_RES = {-1: "joker_birdie", 0: "joker_par", 1: "joker_bogey", 2: "joker_double"}
-JOKER_LABELS_KO = {"joker_birdie": "버디 -1", "joker_par": "파 0", "joker_bogey": "보기 +1", "joker_double": "더블 +2"}
-JOKER_LABELS_EN = {"joker_birdie": "Birdie -1", "joker_par": "Par 0", "joker_bogey": "Bogey +1", "joker_double": "Double +2"}
+# Mirror of jokerScoreLabelRes() → string resource key (full label: readout + history)
+JOKER_LABEL_RES = {
+    -1: "joker_birdie", 0: "joker_par", 1: "joker_bogey", 2: "joker_double",
+    3: "joker_triple", 4: "joker_quad", 5: "joker_double_par",
+}
+# Mirror of jokerScoreChipRes() → string resource key (compact: selector chips + player-card pill)
+JOKER_CHIP_RES = {
+    -1: "joker_birdie", 0: "joker_par", 1: "joker_bogey", 2: "joker_double",
+    3: "joker_triple", 4: "joker_quad", 5: "joker_double_par_short",
+}
+JOKER_LABELS_KO = {
+    "joker_birdie": "버디 -1", "joker_par": "파 0", "joker_bogey": "보기 +1", "joker_double": "더블 +2",
+    "joker_triple": "트리플 +3", "joker_quad": "쿼드 +4",
+    "joker_double_par": "양파 +5", "joker_double_par_short": "양파 +5",
+}
+JOKER_LABELS_EN = {
+    "joker_birdie": "Birdie -1", "joker_par": "Par 0", "joker_bogey": "Bogey +1", "joker_double": "Double +2",
+    "joker_triple": "Triple +3", "joker_quad": "Quad +4",
+    "joker_double_par": "Double Par +5", "joker_double_par_short": "Max +5",
+}
 
 
 # ── Mirrors of GameLogic.kt ──────────────────────────────────────────────────
@@ -59,7 +81,20 @@ def score_num(score):
 
 
 def joker_score_label_res(score):
-    return JOKER_LABEL_RES[-1 if score == -1 else 0 if score == 0 else 1 if score == 1 else 2]
+    """Kotlin: when (-1, 0, 1, 2, 3, 4) else joker_double_par."""
+    return JOKER_LABEL_RES.get(score, "joker_double_par")
+
+
+def joker_score_chip_res(score):
+    """Kotlin: when (DOUBLE_PAR_JOKER_SCORE) joker_double_par_short else jokerScoreLabelRes."""
+    if score == DOUBLE_PAR_JOKER_SCORE:
+        return "joker_double_par_short"
+    return joker_score_label_res(score)
+
+
+def joker_score_suffix(score, double_par_label):
+    """Kotlin: if (score >= DOUBLE_PAR_JOKER_SCORE) doubleParLabel else scoreNum(score)."""
+    return double_par_label if score >= DOUBLE_PAR_JOKER_SCORE else score_num(score)
 
 
 def sticks_to_code(sticks):
@@ -83,16 +118,16 @@ def add_history(history, record):
     return ([record] + list(history))[:HISTORY_MAX]
 
 
-def team_side_text(indices, sticks, names, joker_score):
+def team_side_text(indices, sticks, names, joker_suffix):
     members = " · ".join((f"⚫ {names[i]}" if sticks[i] == JOKER else names[i]) for i in indices)
-    return f"{members} ({score_num(joker_score)})" if has_joker(indices, sticks) else members
+    return f"{members} ({joker_suffix})" if has_joker(indices, sticks) else members
 
 
-def pairing_text(sticks, names, joker_score):
+def pairing_text(sticks, names, joker_suffix):
     """The annotated readout minus styling: 🔴 red side   VS   🟢 green side."""
     red = red_team_indices(sticks)
     green = green_team_indices(sticks)
-    return f"🔴 {team_side_text(red, sticks, names, joker_score)}   VS   🟢 {team_side_text(green, sticks, names, joker_score)}"
+    return f"🔴 {team_side_text(red, sticks, names, joker_suffix)}   VS   🟢 {team_side_text(green, sticks, names, joker_suffix)}"
 
 
 def settings_to_json(names, joker_score, lang):
@@ -100,7 +135,7 @@ def settings_to_json(names, joker_score, lang):
 
 
 def settings_from_json(text):
-    """Mirror of settingsFromJson(): accepts v1.0.1 and v1.0.0 settings JSON, coerces jokerScore to -1..2."""
+    """Mirror of settingsFromJson(): accepts v1.0.2/v1.0.1/v1.0.0 settings JSON, coerces jokerScore to -1..5."""
     try:
         o = json.loads(text)
         names_arr = o.get("names") if isinstance(o.get("names"), list) else None
@@ -109,7 +144,7 @@ def settings_from_json(text):
         if lang not in ("KO", "EN"):
             lang = "KO"
         joker = int(o.get("jokerScore", DEFAULT_JOKER_SCORE))
-        joker = max(-1, min(2, joker))
+        joker = max(MIN_JOKER_SCORE, min(MAX_JOKER_SCORE, joker))
         return {"names": names, "jokerScore": joker, "lang": lang}
     except Exception:
         return None
@@ -135,13 +170,15 @@ def history_from_json(text):
             out.append({
                 "sticks": sticks,
                 "names": names,
-                "jokerScore": max(-1, min(2, int(o.get("joker", DEFAULT_JOKER_SCORE)))),
+                "jokerScore": max(MIN_JOKER_SCORE, min(MAX_JOKER_SCORE, int(o.get("joker", DEFAULT_JOKER_SCORE)))),
                 "timeMillis": int(o.get("t", 0)),
             })
         return out[:HISTORY_MAX]
     except Exception:
         return []
 
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 PASS = 0
 
@@ -156,7 +193,7 @@ def check(name, cond, detail=""):
 
 def test_pool_and_draw():
     check("pool is exactly [R,R,G,G,J]", STICK_POOL == [RED, RED, GREEN, GREEN, JOKER])
-    check("joker score options exactly [-1,0,1,2]", JOKER_SCORE_OPTIONS == [-1, 0, 1, 2])
+    check("joker score options exactly [-1..5] (7 chips)", JOKER_SCORE_OPTIONS == [-1, 0, 1, 2, 3, 4, 5])
     check("default joker score is Bogey +1", DEFAULT_JOKER_SCORE == 1)
     rng = random.Random(20261229)
     n = 40000
@@ -232,30 +269,52 @@ def test_team_formation():
 
 def test_joker_score_and_readout():
     # Label mapping for every chip / pill
-    check("label res mapping", [joker_score_label_res(s) for s in JOKER_SCORE_OPTIONS] == ["joker_birdie", "joker_par", "joker_bogey", "joker_double"])
-    check("KO labels", [JOKER_LABELS_KO[joker_score_label_res(s)] for s in JOKER_SCORE_OPTIONS] == ["버디 -1", "파 0", "보기 +1", "더블 +2"])
-    check("EN labels", [JOKER_LABELS_EN[joker_score_label_res(s)] for s in JOKER_SCORE_OPTIONS] == ["Birdie -1", "Par 0", "Bogey +1", "Double +2"])
-    check("scoreNum(-1)", score_num(-1) == "-1")
-    check("scoreNum(0)", score_num(0) == "0")
-    check("scoreNum(+1)", score_num(1) == "+1")
-    check("scoreNum(+2)", score_num(2) == "+2")
+    check("label res mapping (7)", [joker_score_label_res(s) for s in JOKER_SCORE_OPTIONS] == [
+        "joker_birdie", "joker_par", "joker_bogey", "joker_double",
+        "joker_triple", "joker_quad", "joker_double_par",
+    ])
+    check("chip res mapping (7, +5 short)", [joker_score_chip_res(s) for s in JOKER_SCORE_OPTIONS] == [
+        "joker_birdie", "joker_par", "joker_bogey", "joker_double",
+        "joker_triple", "joker_quad", "joker_double_par_short",
+    ])
+    check("KO labels (7)", [JOKER_LABELS_KO[joker_score_label_res(s)] for s in JOKER_SCORE_OPTIONS] == [
+        "버디 -1", "파 0", "보기 +1", "더블 +2", "트리플 +3", "쿼드 +4", "양파 +5",
+    ])
+    check("EN labels (7)", [JOKER_LABELS_EN[joker_score_label_res(s)] for s in JOKER_SCORE_OPTIONS] == [
+        "Birdie -1", "Par 0", "Bogey +1", "Double +2", "Triple +3", "Quad +4", "Double Par +5",
+    ])
+    check("KO chip labels (7)", [JOKER_LABELS_KO[joker_score_chip_res(s)] for s in JOKER_SCORE_OPTIONS] == [
+        "버디 -1", "파 0", "보기 +1", "더블 +2", "트리플 +3", "쿼드 +4", "양파 +5",
+    ])
+    check("EN chip labels (7, +5 → Max +5)", [JOKER_LABELS_EN[joker_score_chip_res(s)] for s in JOKER_SCORE_OPTIONS] == [
+        "Birdie -1", "Par 0", "Bogey +1", "Double +2", "Triple +3", "Quad +4", "Max +5",
+    ])
+    # 2-row layout: row 1 = -1, 0, +1, +2 (4 chips), row 2 = +3, +4, +5 (3 chips)
+    check("chip rows are 4 + 3", JOKER_SCORE_OPTIONS[:4] == [-1, 0, 1, 2] and JOKER_SCORE_OPTIONS[4:] == [3, 4, 5])
+    check("scoreNum -1..+5", [score_num(s) for s in JOKER_SCORE_OPTIONS] == ["-1", "0", "+1", "+2", "+3", "+4", "+5"])
 
     # Brief example: 🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (+1)
     names = ["민수", "철수", "영희", "호성"]
     sticks = [RED, RED, GREEN, JOKER]
-    check("brief example readout", pairing_text(sticks, names, 1) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (+1)", pairing_text(sticks, names, 1))
+    ko5, en5 = JOKER_LABELS_KO["joker_double_par"], JOKER_LABELS_EN["joker_double_par"]
+    check("brief example readout", pairing_text(sticks, names, joker_score_suffix(1, ko5)) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (+1)", pairing_text(sticks, names, joker_score_suffix(1, ko5)))
     # Changing the Joker score after the draw updates the readout suffix immediately
-    check("joker +2 updates readout", pairing_text(sticks, names, 2) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (+2)")
-    check("joker 0 updates readout", pairing_text(sticks, names, 0) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (0)")
-    check("joker -1 updates readout", pairing_text(sticks, names, -1) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (-1)")
+    for s, expect in [(2, "+2"), (0, "0"), (-1, "-1"), (3, "+3"), (4, "+4")]:
+        got = pairing_text(sticks, names, joker_score_suffix(s, ko5))
+        check(f"joker {s} updates readout ({expect})", got == f"🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 ({expect})", got)
+    # +5 shows the named label in KO and EN
+    check("joker +5 KO readout shows 양파 +5", pairing_text(sticks, names, joker_score_suffix(5, ko5)) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (양파 +5)", pairing_text(sticks, names, joker_score_suffix(5, ko5)))
+    check("joker +5 EN readout shows Double Par +5", pairing_text(sticks, names, joker_score_suffix(5, en5)) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (Double Par +5)", pairing_text(sticks, names, joker_score_suffix(5, en5)))
     # Joker on the red side (1R 2G 1J)
-    check("joker on red side readout", pairing_text([JOKER, GREEN, GREEN, RED], names, 1) == "🔴 ⚫ 민수 · 호성 (+1)   VS   🟢 철수 · 영희", pairing_text([JOKER, GREEN, GREEN, RED], names, 1))
+    check("joker on red side readout", pairing_text([JOKER, GREEN, GREEN, RED], names, joker_score_suffix(1, ko5)) == "🔴 ⚫ 민수 · 호성 (+1)   VS   🟢 철수 · 영희", pairing_text([JOKER, GREEN, GREEN, RED], names, joker_score_suffix(1, ko5)))
+    check("joker +5 on red side readout", pairing_text([JOKER, GREEN, GREEN, RED], names, joker_score_suffix(5, ko5)) == "🔴 ⚫ 민수 · 호성 (양파 +5)   VS   🟢 철수 · 영희", pairing_text([JOKER, GREEN, GREEN, RED], names, joker_score_suffix(5, ko5)))
     # 2R 2G: no joker suffix anywhere
-    check("no joker readout has no suffix", pairing_text([RED, GREEN, RED, GREEN], names, 1) == "🔴 민수 · 영희   VS   🟢 철수 · 호성")
+    check("no joker readout has no suffix", pairing_text([RED, GREEN, RED, GREEN], names, joker_score_suffix(1, ko5)) == "🔴 민수 · 영희   VS   🟢 철수 · 호성")
+    check("no joker readout has no suffix at +5", pairing_text([RED, GREEN, RED, GREEN], names, joker_score_suffix(5, ko5)) == "🔴 민수 · 영희   VS   🟢 철수 · 호성")
     # Joker score changes never alter the team split
     for s in JOKER_SCORE_OPTIONS:
         check("split independent of joker score", red_team_indices(sticks) == [0, 1] and green_team_indices(sticks) == [2, 3])
-    print("  joker score: 4 chips (버디 -1 / 파 0 / 보기 +1 / 더블 +2), readout (+N) updates on change")
+    print("  joker score: 7 chips (버디 -1 / 파 0 / 보기 +1 / 더블 +2 / 트리플 +3 / 쿼드 +4 / 양파 +5) in 2 rows (4 + 3); +5 readout shows 양파 +5")
 
 
 def test_code_roundtrip():
@@ -267,23 +326,23 @@ def test_code_roundtrip():
         check("roundtrip", sticks_from_code(code) == sticks)
     check("30 unique codes", len(seen) == 30, str(len(seen)))
     check("code is 4 letters", all(len(c) == 4 for c in seen))
-    for bad in ["", "RG", "RRRG", "GGGG", "RRJJ", "JJJJ", "RXGG", "rrgg", "RGGR ", None]:
-        if bad is None:
-            continue
+    for bad in ["", "RG", "RRRG", "GGGG", "RRJJ", "JJJJ", "RXGG", "rrgg", "RGGR "]:
         check(f"invalid code rejected: {bad!r}", sticks_from_code(bad) is None)
     check("RRGG (no joker) is a valid draw", sticks_from_code("RRGG") == [RED, RED, GREEN, GREEN])
     print("  sticks code: 30 valid codes round-trip; malformed/out-of-pool codes rejected")
 
 
 def test_history():
+    ko5 = JOKER_LABELS_KO["joker_double_par"]
     h = []
     for i in range(15):
         rec = {"sticks": [RED, RED, GREEN, JOKER] if i % 2 else [GREEN, RED, GREEN, RED],
-               "names": ["민수", "철수", "영희", "호성"], "jokerScore": JOKER_SCORE_OPTIONS[i % 4], "timeMillis": 1000 + i}
+               "names": ["민수", "철수", "영희", "호성"], "jokerScore": JOKER_SCORE_OPTIONS[i % 7], "timeMillis": 1000 + i}
         h = add_history(h, rec)
     check("history capped at 10", len(h) == 10, str(len(h)))
     check("newest first", [r["timeMillis"] for r in h] == [1014, 1013, 1012, 1011, 1010, 1009, 1008, 1007, 1006, 1005])
     check("history max constant", HISTORY_MAX == 10)
+    check("history covers all 7 joker scores", sorted({r["jokerScore"] for r in h}) == JOKER_SCORE_OPTIONS, str({r["jokerScore"] for r in h}))
 
     # JSON round trip (same schema as historyToJson/historyFromJson)
     text = history_to_json(h)
@@ -305,7 +364,22 @@ def test_history():
     # More than 10 in JSON is clipped to 10
     big = json.dumps([{"sticks": "RRGG", "names": ["a", "b", "c", "d"], "joker": 1, "t": i} for i in range(20)])
     check("json clipped at 10", len(history_from_json(big)) == 10)
-    print("  history: newest-first list capped at 10, JSON round-trip, invalid entries skipped")
+
+    # +5 record: stored, round-tripped, and shown as 양파 +5 in the history row text
+    rec5 = {"sticks": [RED, RED, GREEN, JOKER], "names": ["민수", "철수", "영희", "호성"], "jokerScore": 5, "timeMillis": 2000}
+    h5 = add_history(h, rec5)
+    check("history keeps +5 record newest", h5[0]["jokerScore"] == 5 and h5[0]["timeMillis"] == 2000)
+    back5 = history_from_json(history_to_json(h5))
+    check("history +5 round trips", back5[0]["jokerScore"] == 5 and back5[0] == rec5, str(back5[0]))
+    check("history +5 row text shows 양파 +5", pairing_text(back5[0]["sticks"], back5[0]["names"], joker_score_suffix(back5[0]["jokerScore"], ko5)) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (양파 +5)")
+    # Out-of-range stored joker clamps to -1..5 (e.g. hand-edited 9 → 5, -9 → -1)
+    clamped = history_from_json(json.dumps([
+        {"sticks": "RRGJ", "names": ["a", "b", "c", "d"], "joker": 9, "t": 1},
+        {"sticks": "RRGJ", "names": ["a", "b", "c", "d"], "joker": -9, "t": 2},
+        {"sticks": "RRGJ", "names": ["a", "b", "c", "d"], "t": 3},
+    ]))
+    check("history joker clamped to -1..5", [r["jokerScore"] for r in clamped] == [5, -1, 1], str(clamped))
+    print("  history: newest-first list capped at 10, JSON round-trip, +5 kept as 양파 +5, invalid entries skipped")
 
 
 def test_settings_json():
@@ -313,6 +387,9 @@ def test_settings_json():
     got = settings_from_json(text)
     check("settings roundtrip", got == {"names": ["민수", "", "영희", ""], "jokerScore": 2, "lang": "EN"}, str(got))
     check("default settings json", settings_from_json(settings_to_json(["", "", "", ""], 1, "KO")) == {"names": ["", "", "", ""], "jokerScore": 1, "lang": "KO"})
+    # Every Joker option round-trips, including the new 3, 4, 5
+    for s in JOKER_SCORE_OPTIONS:
+        check(f"settings roundtrip jokerScore {s}", settings_from_json(settings_to_json(["", "", "", ""], s, "KO"))["jokerScore"] == s)
 
     # v1.0.0 "settings_v1" JSON has the same names/jokerScore/lang fields plus round stuff → still loads (migration)
     legacy = json.dumps({
@@ -323,21 +400,83 @@ def test_settings_json():
     mig = settings_from_json(legacy)
     check("legacy v1.0.0 settings migrate names/lang/joker", mig == {"names": ["A", "B", "C", "D"], "jokerScore": -1, "lang": "KO"}, str(mig))
 
-    # Joker score coercion to -1..2 (e.g. a hand-edited or corrupted value)
-    check("jokerScore 99 → 2", settings_from_json(json.dumps({"names": ["", "", "", ""], "jokerScore": 99, "lang": "KO"}))["jokerScore"] == 2)
-    check("jokerScore -5 → -1", settings_from_json(json.dumps({"names": ["", "", "", ""], "jokerScore": -5, "lang": "KO"}))["jokerScore"] == -1)
+    # v1.0.1 saved values (-1..2) stay valid as-is (backwards compatible)
+    for s in [-1, 0, 1, 2]:
+        old = json.dumps({"names": ["A", "", "", ""], "jokerScore": s, "lang": "KO"})
+        check(f"v1.0.1 saved jokerScore {s} unchanged", settings_from_json(old)["jokerScore"] == s)
+    # Old default (missing jokerScore) → 1
     check("missing jokerScore → default 1", settings_from_json(json.dumps({"names": [], "lang": "EN"}))["jokerScore"] == 1)
+
+    # Joker score coercion to -1..5 (e.g. a hand-edited or corrupted value)
+    check("jokerScore 99 → 5", settings_from_json(json.dumps({"names": ["", "", "", ""], "jokerScore": 99, "lang": "KO"}))["jokerScore"] == 5)
+    check("jokerScore -5 → -1", settings_from_json(json.dumps({"names": ["", "", "", ""], "jokerScore": -5, "lang": "KO"}))["jokerScore"] == -1)
+    check("jokerScore 5 accepted", settings_from_json(json.dumps({"names": ["", "", "", ""], "jokerScore": 5, "lang": "KO"}))["jokerScore"] == 5)
     check("unknown lang → KO", settings_from_json(json.dumps({"names": [], "lang": "XX"}))["lang"] == "KO")
     check("names padded to 4", settings_from_json(json.dumps({"names": ["only"], "lang": "KO"}))["names"] == ["only", "", "", ""])
     check("name clipped to 12 chars", settings_from_json(json.dumps({"names": ["1234567890123456"], "lang": "KO"}))["names"][0] == "123456789012")
     check("garbage settings → None (caller falls back to defaults)", settings_from_json("not json") is None)
-    print("  settings: JSON round-trip, v1.0.0 settings_v1 migration, jokerScore coerced to -1..2")
+    print("  settings: JSON round-trip (all 7 options), v1.0.1 values kept, v1.0.0 migration, jokerScore coerced to -1..5")
+
+
+def _load_strings(rel_path):
+    root = ET.parse(os.path.join(REPO_ROOT, rel_path)).getroot()
+    return {el.attrib["name"]: (el.text or "") for el in root.findall("string")}
+
+
+def _read(rel_path):
+    with open(os.path.join(REPO_ROOT, rel_path), encoding="utf-8") as f:
+        return f.read()
+
+
+def test_string_resources():
+    en = _load_strings("app/src/main/res/values/strings.xml")
+    ko = _load_strings("app/src/main/res/values-ko/strings.xml")
+    check("EN/KO string keys match", set(en.keys()) == set(ko.keys()), f"{set(en) ^ set(ko)}")
+    for key in ["joker_birdie", "joker_par", "joker_bogey", "joker_double", "joker_triple", "joker_quad", "joker_double_par", "joker_double_par_short"]:
+        check(f"KO string {key} exists", key in ko, str(sorted(ko.keys())))
+        check(f"EN string {key} exists", key in en, str(sorted(en.keys())))
+    for key in JOKER_LABELS_KO:
+        check(f"KO {key} text", ko.get(key) == JOKER_LABELS_KO[key], f"{ko.get(key)!r} != {JOKER_LABELS_KO[key]!r}")
+        check(f"EN {key} text", en.get(key) == JOKER_LABELS_EN[key], f"{en.get(key)!r} != {JOKER_LABELS_EN[key]!r}")
+    # Every R.string.* referenced in Kotlin exists in both files
+    refs = set()
+    for rel in ["app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt", "app/src/main/java/com/hosungna/golfbbopgi/MainActivity.kt"]:
+        refs |= set(re.findall(r"R\.string\.([a-zA-Z0-9_]+)", _read(rel)))
+    missing = sorted(r for r in refs if r not in en or r not in ko)
+    check("all R.string.* refs exist in EN and KO", not missing, str(missing))
+    # One-look check: the Korean chip labels the user asked for
+    ko_chip = [ko[joker_score_chip_res(s)] for s in JOKER_SCORE_OPTIONS]
+    check("KO selector chip labels", ko_chip == ["버디 -1", "파 0", "보기 +1", "더블 +2", "트리플 +3", "쿼드 +4", "양파 +5"], str(ko_chip))
+    print(f"  strings: {len(en)} EN == {len(ko)} KO keys, 7 Joker labels + short 양파 +5/Max +5 verified, {len(refs)} R.string refs all defined")
+
+
+def test_release_metadata():
+    gradle = _read("app/build.gradle.kts")
+    check("versionCode = 3", re.search(r"versionCode\s*=\s*3\b", gradle) is not None)
+    check("versionName = 1.0.2", re.search(r'versionName\s*=\s*"1\.0\.2"', gradle) is not None)
+    check("applicationId unchanged", 'applicationId = "com.hosungna.golfbbopgi"' in gradle)
+    manifest = _read("app/src/main/AndroidManifest.xml")
+    check("AdMob App ID intact", "ca-app-pub-2947983745736162~9782530676" in manifest)
+    main_kt = _read("app/src/main/java/com/hosungna/golfbbopgi/MainActivity.kt")
+    check("AdMob banner unit intact", "ca-app-pub-2947983745736162/2242263648" in main_kt)
+    check("no AdMob test IDs", "ca-app-pub-3940256099942544" not in manifest and "ca-app-pub-3940256099942544" not in main_kt)
+    # No stale 4-chip iteration left in the Joker selector (rows must use take(4)/drop(4))
+    check("Joker selector uses take(4)/drop(4) rows", "JokerScoreOptions.take(4)" in main_kt and "JokerScoreOptions.drop(4)" in main_kt)
+    check("Joker selector no longer single Row over all options", "JokerScoreOptions.forEach" not in main_kt)
+    check("pill uses compact chip label", "stringResource(jokerScoreChipRes(jokerScore))" in main_kt)
+    # Balanced braces/parens in the two Kotlin files (rough syntax sanity)
+    for rel in ["app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt", "app/src/main/java/com/hosungna/golfbbopgi/MainActivity.kt"]:
+        src = _read(rel)
+        check(f"{os.path.basename(rel)} braces balanced", src.count("{") == src.count("}"), f"{src.count('{')} vs {src.count('}')}")
+        check(f"{os.path.basename(rel)} parens balanced", src.count("(") == src.count(")"), f"{src.count('(')} vs {src.count(')')}")
+    print("  release metadata: versionCode 3 / versionName 1.0.2, package + real AdMob IDs intact, 2-row selector wired")
 
 
 def main():
-    print("골프 뽑기 (Golf Bbopgi) v1.0.1 logic verification")
+    print("골프 뽑기 (Golf Bbopgi) v1.0.2 logic verification")
     for fn in [test_pool_and_draw, test_team_formation, test_joker_score_and_readout,
-               test_code_roundtrip, test_history, test_settings_json]:
+               test_code_roundtrip, test_history, test_settings_json,
+               test_string_resources, test_release_metadata]:
         print(f"- {fn.__name__}")
         fn()
     print(f"\nALL TESTS PASSED ({PASS} assertions)")
