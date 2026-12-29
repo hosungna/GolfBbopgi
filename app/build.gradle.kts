@@ -13,8 +13,16 @@ android {
         applicationId = "com.hosungna.golfbbopgi"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.0.3"
+    }
+    bundle {
+        // Keep BOTH values/ (English) and values-ko/ (Korean) in the base module on every
+        // device: Play's default language split strips values-ko from English phones, which
+        // made the in-app KO | EN toggle impossible to switch.
+        language {
+            enableSplit = false
+        }
     }
     signingConfigs {
         create("release") {
