@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Python mirror + unit tests for golfbbopgi-repo GameLogic.kt (v1.0.3).
+"""Python mirror + unit tests for golfbbopgi-repo GameLogic.kt (v1.0.4).
 
 Run:  python3 tools/logic_test.py
 
@@ -7,7 +7,9 @@ Every function below mirrors the Kotlin function of the same name in
 app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt so the 5-stick draw,
 2v2 team pairing with the Joker joining the solo color, the 7 Joker score
 options (Birdie -1 … Quad +4, 양파 +5), the last-10 history and the
-settings/history JSON can be verified independently.
+settings/history JSON can be verified independently. Static checks also cover
+the v1.0.4 draw-stick cup animation (DrawCupAnimation.kt), the KO/EN switch
+plumbing and the release metadata.
 """
 import itertools
 import json
@@ -440,7 +442,7 @@ def test_string_resources():
         check(f"EN {key} text", en.get(key) == JOKER_LABELS_EN[key], f"{en.get(key)!r} != {JOKER_LABELS_EN[key]!r}")
     # Every R.string.* referenced in Kotlin exists in both files
     refs = set()
-    for rel in ["app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt", "app/src/main/java/com/hosungna/golfbbopgi/MainActivity.kt"]:
+    for rel in ["app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt", "app/src/main/java/com/hosungna/golfbbopgi/MainActivity.kt", "app/src/main/java/com/hosungna/golfbbopgi/DrawCupAnimation.kt"]:
         refs |= set(re.findall(r"R\.string\.([a-zA-Z0-9_]+)", _read(rel)))
     missing = sorted(r for r in refs if r not in en or r not in ko)
     check("all R.string.* refs exist in EN and KO", not missing, str(missing))
@@ -452,8 +454,8 @@ def test_string_resources():
 
 def test_release_metadata():
     gradle = _read("app/build.gradle.kts")
-    check("versionCode = 4", re.search(r"versionCode\s*=\s*4\b", gradle) is not None)
-    check("versionName = 1.0.3", re.search(r'versionName\s*=\s*"1\.0\.3"', gradle) is not None)
+    check("versionCode = 5", re.search(r"versionCode\s*=\s*5\b", gradle) is not None)
+    check("versionName = 1.0.4", re.search(r'versionName\s*=\s*"1\.0\.4"', gradle) is not None)
     check("applicationId unchanged", 'applicationId = "com.hosungna.golfbbopgi"' in gradle)
     # Play App Bundle must keep values-ko/ on English phones too (language split disabled)
     check("bundle language enableSplit = false", re.search(r"bundle\s*\{[^}]*language\s*\{[^}]*enableSplit\s*=\s*false", gradle) is not None, gradle[gradle.find("bundle"):gradle.find("bundle") + 200])
@@ -471,7 +473,7 @@ def test_release_metadata():
         src = _read(rel)
         check(f"{os.path.basename(rel)} braces balanced", src.count("{") == src.count("}"), f"{src.count('{')} vs {src.count('}')}")
         check(f"{os.path.basename(rel)} parens balanced", src.count("(") == src.count(")"), f"{src.count('(')} vs {src.count(')')}")
-    print("  release metadata: versionCode 4 / versionName 1.0.3, bundle language split disabled, package + real AdMob IDs intact, 2-row selector wired")
+    print("  release metadata: versionCode 5 / versionName 1.0.4, bundle language split disabled, package + real AdMob IDs intact, 2-row selector wired")
 
 
 def test_locale_switch():
@@ -501,11 +503,68 @@ def test_locale_switch():
     print("  locale switch: LocalContext + LocalConfiguration + LocalStrings + key(lang), 0 stringResource calls")
 
 
+def test_cup_animation():
+    """v1.0.4 draw-stick cup (뽑기 통) animation: Canvas-drawn, zero new deps, wired into the draw flow."""
+    anim_kt = _read("app/src/main/java/com/hosungna/golfbbopgi/DrawCupAnimation.kt")
+    main_kt = _read("app/src/main/java/com/hosungna/golfbbopgi/MainActivity.kt")
+    gradle = _read("app/build.gradle.kts")
+    # Canvas + Animatable only: no image / Lottie / extra dependencies
+    check("DrawCupAnimation.kt uses Compose Canvas", "Canvas(" in anim_kt and "androidx.compose.foundation.Canvas" in anim_kt)
+    check("no Lottie / image deps added", "lottie" not in gradle.lower() and "lottie" not in main_kt.lower() and "lottie" not in anim_kt.lower())
+    check("no image/R.drawable cup artwork", "R.drawable" not in anim_kt)
+    dep_lines = [l.strip() for l in gradle.splitlines() if l.strip().startswith("implementation(") or l.strip().startswith("debugImplementation(")]
+    check("dependency list unchanged (9 implementation + 1 debug)", len(dep_lines) == 10, str(len(dep_lines)))
+    # ~0.8s quick animation
+    m = re.search(r"const val DRAW_CUP_DURATION_MS\s*=\s*(\d+)", anim_kt)
+    check("DRAW_CUP_DURATION_MS defined", m is not None)
+    ms = int(m.group(1)) if m else 0
+    check("cup animation 0.75–0.9s", 750 <= ms <= 900, str(ms))
+    # Cup artwork: 5 sticks with the exact brief colors (2 red, 2 green, 1 black joker + gold star)
+    check("cup red #C83E37", "0xFFC83E37" in anim_kt)
+    check("cup green #2E9A59", "0xFF2E9A59" in anim_kt)
+    check("cup joker #1C1C1E", "0xFF1C1C1E" in anim_kt)
+    check("cup gold #D8B86A", "0xFFD8B86A" in anim_kt)
+    check("5 sticks drawn (2 red, 2 green, 1 joker)", anim_kt.count("StickArt(CupRed") == 2 and anim_kt.count("StickArt(CupGreen") == 2 and anim_kt.count("StickArt(CupJoker") == 1)
+    check("tiny gold star on joker stick", "starPath(" in anim_kt and "color = CupGold" in anim_kt)
+    # Wobble ±14°, jitter, stick pop, haptic ticks, reveal LongPress
+    check("±14° decaying wobble", "14f * sin(" in anim_kt)
+    check("horizontal jitter", "jitterFraction" in anim_kt and "translationX = jitterFraction * size.width" in anim_kt)
+    check("stick pop bounce", "stickPop" in anim_kt)
+    check("light tick haptics (TextHandleMove)", "HapticFeedbackType.TextHandleMove" in anim_kt)
+    check("reveal LongPress haptic kept", "HapticFeedbackType.LongPress" in main_kt)
+    # Reduced motion respected
+    check("reduced motion reads ANIMATOR_DURATION_SCALE", "ANIMATOR_DURATION_SCALE" in anim_kt and "fun prefersReducedMotion" in anim_kt)
+    check("startDraw skips cup when reduced motion on", "if (prefersReducedMotion(ctx))" in main_kt)
+    # Wired into the draw flow: AnimatedContent swaps cards <-> cup, double-tap guarded
+    check("AnimatedContent stage wired", "AnimatedContent(" in main_kt and "DrawCupStage(" in main_kt)
+    check("cup replaces the 2x2 grid at StageHeight", "height(StageHeight)" in main_kt and "StageHeight = 173.dp" in main_kt)
+    check("idle shows resting cup", "DrawCup(modifier = Modifier.size(width = 58.dp, height = 62.dp))" in main_kt)
+    check("double-tap guard in startDraw", "fun startDraw() {\n        if (shuffling) return" in main_kt)
+    check("Draw button disabled while shuffling", "enabled = !shuffling" in main_kt)
+    check("old 8-frame shuffle loop removed", "shuffleFrames" not in main_kt and "frameIdx" not in main_kt and "frames.getOrNull" not in main_kt)
+    check("finishDraw lands the pre-chosen draw", "fun finishDraw()" in main_kt and "onDrawComplete(finalSticks, names)" in main_kt)
+    check("cup stage progress 0→1 with Animatable", "Animatable(0f)" in anim_kt and "progress.animateTo(" in anim_kt)
+    # All three Kotlin files: zero stringResource(, balanced braces/parens, no host ctx.getString / Locale.getDefault
+    for rel in ["app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt",
+                "app/src/main/java/com/hosungna/golfbbopgi/MainActivity.kt",
+                "app/src/main/java/com/hosungna/golfbbopgi/DrawCupAnimation.kt"]:
+        src = _read(rel)
+        name = os.path.basename(rel)
+        check(f"{name} zero stringResource(", "stringResource(" not in src)
+        check(f"{name} zero ctx.getString", "ctx.getString" not in src)
+        check(f"{name} zero Locale.getDefault()", "Locale.getDefault()" not in src)
+        check(f"{name} braces balanced", src.count("{") == src.count("}"), f"{src.count('{')} vs {src.count('}')}")
+        check(f"{name} parens balanced", src.count("(") == src.count(")"), f"{src.count('(')} vs {src.count(')')}")
+    check("navigationBarsPadding kept", "navigationBarsPadding()" in main_kt)
+    print(f"  cup animation: Canvas+Animatable 뽑기 통 {ms}ms (±14° wobble, jitter, stick pop, ticks), 2R+2G+1J sticks, AnimatedContent reveal, reduced-motion respected, 0 stringResource")
+
+
 def main():
-    print("골프 뽑기 (Golf Bbopgi) v1.0.3 logic verification")
+    print("골프 뽑기 (Golf Bbopgi) v1.0.4 logic verification")
     for fn in [test_pool_and_draw, test_team_formation, test_joker_score_and_readout,
                test_code_roundtrip, test_history, test_settings_json,
-               test_string_resources, test_release_metadata, test_locale_switch]:
+               test_string_resources, test_release_metadata, test_locale_switch,
+               test_cup_animation]:
         print(f"- {fn.__name__}")
         fn()
     print(f"\nALL TESTS PASSED ({PASS} assertions)")
