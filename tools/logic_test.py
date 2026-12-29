@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Python mirror + unit tests for golfbbopgi-repo GameLogic.kt (v1.0.2).
+"""Python mirror + unit tests for golfbbopgi-repo GameLogic.kt (v1.0.3).
 
 Run:  python3 tools/logic_test.py
 
@@ -452,9 +452,11 @@ def test_string_resources():
 
 def test_release_metadata():
     gradle = _read("app/build.gradle.kts")
-    check("versionCode = 3", re.search(r"versionCode\s*=\s*3\b", gradle) is not None)
-    check("versionName = 1.0.2", re.search(r'versionName\s*=\s*"1\.0\.2"', gradle) is not None)
+    check("versionCode = 4", re.search(r"versionCode\s*=\s*4\b", gradle) is not None)
+    check("versionName = 1.0.3", re.search(r'versionName\s*=\s*"1\.0\.3"', gradle) is not None)
     check("applicationId unchanged", 'applicationId = "com.hosungna.golfbbopgi"' in gradle)
+    # Play App Bundle must keep values-ko/ on English phones too (language split disabled)
+    check("bundle language enableSplit = false", re.search(r"bundle\s*\{[^}]*language\s*\{[^}]*enableSplit\s*=\s*false", gradle) is not None, gradle[gradle.find("bundle"):gradle.find("bundle") + 200])
     manifest = _read("app/src/main/AndroidManifest.xml")
     check("AdMob App ID intact", "ca-app-pub-2947983745736162~9782530676" in manifest)
     main_kt = _read("app/src/main/java/com/hosungna/golfbbopgi/MainActivity.kt")
@@ -463,20 +465,47 @@ def test_release_metadata():
     # No stale 4-chip iteration left in the Joker selector (rows must use take(4)/drop(4))
     check("Joker selector uses take(4)/drop(4) rows", "JokerScoreOptions.take(4)" in main_kt and "JokerScoreOptions.drop(4)" in main_kt)
     check("Joker selector no longer single Row over all options", "JokerScoreOptions.forEach" not in main_kt)
-    check("pill uses compact chip label", "stringResource(jokerScoreChipRes(jokerScore))" in main_kt)
+    check("pill uses compact chip label", "str(jokerScoreChipRes(jokerScore))" in main_kt)
     # Balanced braces/parens in the two Kotlin files (rough syntax sanity)
     for rel in ["app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt", "app/src/main/java/com/hosungna/golfbbopgi/MainActivity.kt"]:
         src = _read(rel)
         check(f"{os.path.basename(rel)} braces balanced", src.count("{") == src.count("}"), f"{src.count('{')} vs {src.count('}')}")
         check(f"{os.path.basename(rel)} parens balanced", src.count("(") == src.count(")"), f"{src.count('(')} vs {src.count(')')}")
-    print("  release metadata: versionCode 3 / versionName 1.0.2, package + real AdMob IDs intact, 2-row selector wired")
+    print("  release metadata: versionCode 4 / versionName 1.0.3, bundle language split disabled, package + real AdMob IDs intact, 2-row selector wired")
+
+
+def test_locale_switch():
+    """v1.0.3 KO | EN live switch: no Compose stringResource cache, both locals provided, key(lang)."""
+    main_kt = _read("app/src/main/java/com/hosungna/golfbbopgi/MainActivity.kt")
+    check("no stringResource() left in MainActivity.kt", "stringResource(" not in main_kt)
+    check("no host ctx.getString left in MainActivity.kt", "ctx.getString" not in main_kt)
+    check("no Locale.getDefault() left in MainActivity.kt", "Locale.getDefault()" not in main_kt)
+    check("LocalStrings wrapper defined", "class LocalizedStrings" in main_kt and "val LocalStrings" in main_kt)
+    check("str() reads LocalStrings", "LocalStrings.current.get(id, *args)" in main_kt)
+    check("LocalContext provides localized", "LocalContext provides localized" in main_kt)
+    check("LocalConfiguration provides config", "LocalConfiguration provides config" in main_kt)
+    check("LocalStrings provides strings", "LocalStrings provides strings" in main_kt)
+    check("config.setLocale(locale)", "setLocale(locale)" in main_kt)
+    check("config.setLocales(LocaleList(locale))", "setLocales(LocaleList(locale))" in main_kt)
+    check("Locale.KOREAN / Locale.ENGLISH chosen by Lang", "Locale.KOREAN else Locale.ENGLISH" in main_kt)
+    check("createConfigurationContext(config)", "createConfigurationContext(config)" in main_kt)
+    check("key(lang) resets composition on language change", "key(lang) { content() }" in main_kt)
+    check("localized host context used", "val hostContext = LocalHostContext.current" in main_kt)
+    # Every label call goes through str(...) — 25 call sites (incl. 2 dynamic res-id chips)
+    calls = re.findall(r"\bstr\(", main_kt)
+    check("str() call sites present (>= 25)", len(calls) >= 25, str(len(calls)))
+    # key/steps all inside the key(lang) block: both strings files have every label
+    en = _load_strings("app/src/main/res/values/strings.xml")
+    ko = _load_strings("app/src/main/res/values-ko/strings.xml")
+    check("all KO/EN labels differ where expected (app_name)", en["app_name"] == "Golf Bbopgi" and ko["app_name"] == "골프 뽑기")
+    print("  locale switch: LocalContext + LocalConfiguration + LocalStrings + key(lang), 0 stringResource calls")
 
 
 def main():
-    print("골프 뽑기 (Golf Bbopgi) v1.0.2 logic verification")
+    print("골프 뽑기 (Golf Bbopgi) v1.0.3 logic verification")
     for fn in [test_pool_and_draw, test_team_formation, test_joker_score_and_readout,
                test_code_roundtrip, test_history, test_settings_json,
-               test_string_resources, test_release_metadata]:
+               test_string_resources, test_release_metadata, test_locale_switch]:
         print(f"- {fn.__name__}")
         fn()
     print(f"\nALL TESTS PASSED ({PASS} assertions)")
