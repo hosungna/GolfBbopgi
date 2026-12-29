@@ -334,7 +334,7 @@ fun DrawScreen(
                 jokerScore = settings.jokerScore
             )
 
-            // Joker score selector — always visible, change anytime
+            // Joker score selector — 7 chips in 2 rows (4 + 3), always visible, change anytime
             JokerScoreCard(
                 selected = settings.jokerScore,
                 onSelect = { score -> onSettingsChange(settings.copy(jokerScore = score)) }
@@ -656,7 +656,8 @@ private fun StickBadge(stick: Stick) {
 private fun JokerScorePill(jokerScore: Int) {
     Surface(shape = RoundedCornerShape(9.dp), color = Color(0xFF2A2A2A), border = BorderStroke(1.2.dp, Gold)) {
         Text(
-            stringResource(jokerScoreLabelRes(jokerScore)),
+            // +5 uses the compact label ("양파 +5" / "Max +5") so badge + pill always fit a half-width card.
+            stringResource(jokerScoreChipRes(jokerScore)),
             fontSize = 11.sp,
             fontWeight = FontWeight.ExtraBold,
             color = Gold,
@@ -666,6 +667,13 @@ private fun JokerScorePill(jokerScore: Int) {
     }
 }
 
+/** Suffix shown in parentheses after the Joker team: "+1", "0" … and the named "양파 +5" / "Double Par +5" for +5. */
+@Composable
+private fun jokerSuffixText(score: Int): String {
+    val doubleParLabel = stringResource(R.string.joker_double_par)
+    return jokerScoreSuffix(score, doubleParLabel)
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Team pairing readout
 // ─────────────────────────────────────────────────────────────────────────────
@@ -673,6 +681,7 @@ private fun JokerScorePill(jokerScore: Int) {
 @Composable
 private fun PairingCard(sticks: List<Stick>?, shuffling: Boolean, names: List<String>, jokerScore: Int) {
     val hasResult = sticks != null && !shuffling
+    val jokerSuffix = jokerSuffixText(jokerScore)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -704,11 +713,11 @@ private fun PairingCard(sticks: List<Stick>?, shuffling: Boolean, names: List<St
                     val green = greenTeamIndices(sticks)
                     val annotated = buildAnnotatedString {
                         withStyle(SpanStyle(color = RedStick)) {
-                            append("🔴 " + teamSideText(red, sticks, names, jokerScore))
+                            append("🔴 " + teamSideText(red, sticks, names, jokerSuffix))
                         }
                         withStyle(SpanStyle(color = Muted)) { append("   VS   ") }
                         withStyle(SpanStyle(color = GreenStick)) {
-                            append("🟢 " + teamSideText(green, sticks, names, jokerScore))
+                            append("🟢 " + teamSideText(green, sticks, names, jokerSuffix))
                         }
                     }
                     Text(
@@ -724,13 +733,13 @@ private fun PairingCard(sticks: List<Stick>?, shuffling: Boolean, names: List<St
     }
 }
 
-/** e.g. "민수 · 🔴 ..." — names joined by dots, Joker prefixed with ⚫ and its team suffixed with (+1). */
-private fun teamSideText(indices: List<Int>, sticks: List<Stick>, names: List<String>, jokerScore: Int): String {
+/** e.g. "민수 · 🔴 ..." — names joined by dots, Joker prefixed with ⚫ and its team suffixed with the Joker score e.g. (+1) or (양파 +5). */
+private fun teamSideText(indices: List<Int>, sticks: List<Stick>, names: List<String>, jokerSuffix: String): String {
     val members = indices.joinToString(" · ") { i ->
         val n = names.getOrElse(i) { "" }
         if (sticks.getOrNull(i) == Stick.JOKER) "⚫ $n" else n
     }
-    return if (hasJoker(indices, sticks)) "$members (${scoreNum(jokerScore)})" else members
+    return if (hasJoker(indices, sticks)) "$members ($jokerSuffix)" else members
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -756,29 +765,38 @@ private fun JokerScoreCard(selected: Int, onSelect: (Int) -> Unit) {
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 13.sp
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                JokerScoreOptions.forEach { score ->
-                    val isSelected = score == selected
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .clickable { onSelect(score) },
-                        shape = RoundedCornerShape(11.dp),
-                        color = if (isSelected) Emerald else PaperBg,
-                        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) Gold else BorderSoft)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                stringResource(jokerScoreLabelRes(score)),
-                                color = if (isSelected) Color.White else Ink,
-                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                fontSize = 11.5.sp,
-                                maxLines = 1
-                            )
-                        }
-                    }
+            // Row 1: 버디 -1 | 파 0 | 보기 +1 | 더블 +2  (4 equal chips)
+            JokerScoreRow(JokerScoreOptions.take(4), selected, onSelect)
+            // Row 2: 트리플 +3 | 쿼드 +4 | 양파 +5  (3 slightly wider chips)
+            JokerScoreRow(JokerScoreOptions.drop(4), selected, onSelect)
+        }
+    }
+}
+
+@Composable
+private fun JokerScoreRow(scores: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        scores.forEach { score ->
+            val isSelected = score == selected
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .clickable { onSelect(score) },
+                shape = RoundedCornerShape(11.dp),
+                color = if (isSelected) Emerald else PaperBg,
+                border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) Gold else BorderSoft)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        stringResource(jokerScoreChipRes(score)),
+                        color = if (isSelected) Color.White else Ink,
+                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -884,6 +902,7 @@ private fun HistorySheet(history: List<DrawRecord>, onClear: () -> Unit, onDismi
 private fun HistoryRow(rec: DrawRecord) {
     val red = redTeamIndices(rec.sticks)
     val green = greenTeamIndices(rec.sticks)
+    val jokerSuffix = jokerSuffixText(rec.jokerScore)
     Column(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
             formatTime(rec.timeMillis),
@@ -893,7 +912,7 @@ private fun HistoryRow(rec: DrawRecord) {
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                "🔴 " + teamSideText(red, rec.sticks, rec.names, rec.jokerScore),
+                "🔴 " + teamSideText(red, rec.sticks, rec.names, jokerSuffix),
                 color = RedStick,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -902,7 +921,7 @@ private fun HistoryRow(rec: DrawRecord) {
                 modifier = Modifier.weight(1f)
             )
             Text(
-                "🟢 " + teamSideText(green, rec.sticks, rec.names, rec.jokerScore),
+                "🟢 " + teamSideText(green, rec.sticks, rec.names, jokerSuffix),
                 color = GreenStick,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.ExtraBold,

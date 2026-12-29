@@ -5,13 +5,16 @@ import org.json.JSONObject
 import kotlin.random.Random
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 골프 뽑기 (Golf Bbopgi) v1.0.1 — pure one-screen color-draw logic.
+// 골프 뽑기 (Golf Bbopgi) v1.0.2 — pure one-screen color-draw logic.
 // No Android UI dependencies here so the rules stay transparent and mirror the
 // Python test script in tools/.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const val PLAYER_COUNT = 4
 const val HISTORY_MAX = 10
+const val MIN_JOKER_SCORE = -1
+const val MAX_JOKER_SCORE = 5 // 양파 +5 (Double Par +5)
+const val DOUBLE_PAR_JOKER_SCORE = MAX_JOKER_SCORE
 const val DEFAULT_JOKER_SCORE = 1 // 보기 +1
 
 enum class Lang(val code: String) { KO("ko"), EN("en") }
@@ -21,8 +24,8 @@ enum class Stick { RED, GREEN, JOKER }
 // The exact 5-stick pool that is shuffled for every draw.
 val StickPool: List<Stick> = listOf(Stick.RED, Stick.RED, Stick.GREEN, Stick.GREEN, Stick.JOKER)
 
-// Joker score chips: Birdie -1, Par 0, Bogey +1 (default), Double +2.
-val JokerScoreOptions: List<Int> = listOf(-1, 0, 1, 2)
+// Joker score chips: Birdie -1, Par 0, Bogey +1 (default), Double +2, Triple +3, Quad +4, 양파 +5.
+val JokerScoreOptions: List<Int> = listOf(-1, 0, 1, 2, 3, 4, 5)
 
 data class AppSettings(
     val names: List<String> = listOf("", "", "", ""), // blank → localized "Player N" default
@@ -73,15 +76,29 @@ fun hasJoker(indices: List<Int>, sticks: List<Stick>): Boolean =
 
 // ── Formatting ───────────────────────────────────────────────────────────────
 
-/** "+1", "0", "-1", "+2" */
+/** "+1", "0", "-1", "+2" … "+5" */
 fun scoreNum(score: Int): String = if (score > 0) "+$score" else "$score"
 
+/** Full label for the team readout and history: "버디 -1" … "쿼드 +4", "양파 +5" / "Double Par +5". */
 fun jokerScoreLabelRes(score: Int): Int = when (score) {
     -1 -> R.string.joker_birdie
     0 -> R.string.joker_par
     1 -> R.string.joker_bogey
-    else -> R.string.joker_double
+    2 -> R.string.joker_double
+    3 -> R.string.joker_triple
+    4 -> R.string.joker_quad
+    else -> R.string.joker_double_par
 }
+
+/** Compact label for the selector chips and the player-card Joker pill: +5 is "양파 +5" / "Max +5". */
+fun jokerScoreChipRes(score: Int): Int = when (score) {
+    DOUBLE_PAR_JOKER_SCORE -> R.string.joker_double_par_short
+    else -> jokerScoreLabelRes(score)
+}
+
+/** Suffix after the Joker team in the pairing readout and history: "+1", "0", "-1" … and the named "양파 +5" for +5. */
+fun jokerScoreSuffix(score: Int, doubleParLabel: String): String =
+    if (score >= DOUBLE_PAR_JOKER_SCORE) doubleParLabel else scoreNum(score)
 
 fun sticksToCode(sticks: List<Stick>): String = sticks.joinToString("") {
     when (it) {
@@ -126,7 +143,7 @@ fun settingsToJson(s: AppSettings): String {
     return o.toString()
 }
 
-/** Reads the v1.0.1 settings JSON; also accepts the v1.0.0 "settings_v1" JSON (same names/jokerScore/lang fields) for migration. */
+/** Reads the v1.0.2 settings JSON; v1.0.1/v1.0.0 values (-1..2) stay valid and anything out of range is clamped to -1..5. */
 fun settingsFromJson(json: String): AppSettings? = try {
     val o = JSONObject(json)
     val namesArr = o.optJSONArray("names")
@@ -136,7 +153,7 @@ fun settingsFromJson(json: String): AppSettings? = try {
     val lang = runCatching { Lang.valueOf(o.optString("lang", "KO")) }.getOrDefault(Lang.KO)
     AppSettings(
         names = names,
-        jokerScore = o.optInt("jokerScore", DEFAULT_JOKER_SCORE).coerceIn(-1, 2),
+        jokerScore = o.optInt("jokerScore", DEFAULT_JOKER_SCORE).coerceIn(MIN_JOKER_SCORE, MAX_JOKER_SCORE),
         lang = lang
     )
 } catch (_: Exception) {
@@ -173,7 +190,7 @@ fun historyFromJson(json: String): List<DrawRecord> = try {
             DrawRecord(
                 sticks = sticks,
                 names = names,
-                jokerScore = o.optInt("joker", DEFAULT_JOKER_SCORE).coerceIn(-1, 2),
+                jokerScore = o.optInt("joker", DEFAULT_JOKER_SCORE).coerceIn(MIN_JOKER_SCORE, MAX_JOKER_SCORE),
                 timeMillis = o.optLong("t", 0L)
             )
         )
