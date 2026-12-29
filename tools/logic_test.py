@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Python mirror + unit tests for golfbbopgi-repo GameLogic.kt (v1.0.4).
+"""Python mirror + unit tests for golfbbopgi-repo GameLogic.kt (v1.0.5).
 
 Run:  python3 tools/logic_test.py
 
 Every function below mirrors the Kotlin function of the same name in
 app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt so the 5-stick draw,
-2v2 team pairing with the Joker joining the solo color, the 7 Joker score
-options (Birdie -1 … Quad +4, 양파 +5), the last-10 history and the
-settings/history JSON can be verified independently. Static checks also cover
-the v1.0.4 draw-stick cup animation (DrawCupAnimation.kt), the KO/EN switch
-plumbing and the release metadata.
+the v1.0.5 interactive "pick your own stick" state machine (5 mystery sticks →
+4 players pick in turn → 1 leftover, auto-pick, session code), the 2v2 team
+pairing with the Joker joining the solo color, the 7 Joker score options
+(Birdie -1 … Quad +4, 양파 +5), the last-10 history and the settings/history
+JSON can be verified independently. Static checks also cover the 0.65s
+draw-stick cup animation (DrawCupAnimation.kt), the pick UI wiring, the KO/EN
+switch plumbing and the release metadata.
 """
 import itertools
 import json
@@ -20,6 +22,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 PLAYER_COUNT = 4
+STICK_COUNT = 5  # the whole pool is dealt as 5 mystery sticks (4 picked + 1 leftover)
 HISTORY_MAX = 10
 MIN_JOKER_SCORE = -1
 MAX_JOKER_SCORE = 5  # 양파 +5 (Double Par +5)
@@ -57,6 +60,128 @@ def draw_sticks(rng):
     pool = STICK_POOL[:]
     rng.shuffle(pool)
     return pool[:PLAYER_COUNT]
+
+
+# ── v1.0.5 interactive "pick your own stick" mirrors ────────────────────────
+
+def shuffled_deck(rng):
+    """Kotlin: shuffledDeck() — the exact 5-stick pool in slot order 0..4."""
+    deck = STICK_POOL[:]
+    rng.shuffle(deck)
+    return deck
+
+
+def is_valid_deck(deck):
+    """Kotlin: isValidDeck() — exactly 2 Red, 2 Green, 1 Joker in 5 slots."""
+    return (len(deck) == STICK_COUNT and deck.count(RED) == 2
+            and deck.count(GREEN) == 2 and deck.count(JOKER) == 1)
+
+
+class PickSession:
+    """Mirror of data class PickSession(deck, picks) in GameLogic.kt."""
+
+    def __init__(self, deck, picks=None):
+        self.deck = list(deck)
+        self.picks = list(picks) if picks else []
+
+    @property
+    def turn(self):
+        return len(self.picks)
+
+    @property
+    def is_complete(self):
+        return len(self.picks) >= PLAYER_COUNT
+
+    @property
+    def remaining_slots(self):
+        return [i for i in range(len(self.deck)) if i not in self.picks]
+
+    @property
+    def leftover(self):
+        if not self.is_complete:
+            return None
+        rem = self.remaining_slots
+        return self.deck[rem[0]] if len(rem) == 1 else None
+
+    def is_taken(self, slot):
+        return slot in self.picks
+
+    def slot_of(self, player):
+        return self.picks[player] if 0 <= player < len(self.picks) else None
+
+    def stick_of(self, player):
+        return self.deck[self.picks[player]] if 0 <= player < len(self.picks) else None
+
+
+def pick_slot(session, slot):
+    """Kotlin: pickSlot() — invalid / duplicate / post-complete picks return the SAME session."""
+    if session.is_complete or not (0 <= slot < len(session.deck)) or session.is_taken(slot):
+        return session
+    return PickSession(session.deck, session.picks + [slot])
+
+
+def auto_pick_remaining(session):
+    """Kotlin: autoPickRemaining() — waiting players take the lowest free slot in turn order."""
+    s = session
+    guard = 0
+    while not s.is_complete and guard < 16:
+        rem = s.remaining_slots
+        if not rem:
+            break
+        s = pick_slot(s, rem[0])
+        guard += 1
+    return s
+
+
+def sticks_from_session(session):
+    """Kotlin: sticksFromSession() — the 4 sticks per player 0..3, or None while picking."""
+    if not session.is_complete:
+        return None
+    return [session.deck[i] for i in session.picks]
+
+
+def leftover_for_sticks(sticks):
+    """Kotlin: leftoverForSticks() — pool minus the 4 dealt sticks (None if impossible)."""
+    left = STICK_POOL[:]
+    for s in sticks:
+        if s not in left:
+            return None
+        left.remove(s)
+    return left[0] if len(left) == 1 else None
+
+
+def session_to_code(session):
+    """Kotlin: sessionToCode() — "RGGRJ" or "RGGRJ:2,0,4"."""
+    deck_code = "".join(session.deck)
+    return deck_code if not session.picks else deck_code + ":" + ",".join(str(p) for p in session.picks)
+
+
+def session_from_code(code):
+    """Kotlin: sessionFromCode() — parses the code back, None for anything invalid."""
+    if not code:
+        return None
+    parts = code.split(":", 1)
+    deck_str = parts[0]
+    if len(deck_str) != STICK_COUNT:
+        return None
+    deck = []
+    for ch in deck_str:
+        if ch not in (RED, GREEN, JOKER):
+            return None
+        deck.append(ch)
+    if not is_valid_deck(deck):
+        return None
+    picks = []
+    if len(parts) == 2 and parts[1] != "":
+        for part in parts[1].split(","):
+            body = part[1:] if part[:1] in ("+", "-") else part
+            if not body.isdigit():
+                return None
+            slot = int(part)
+            if slot < 0 or slot >= len(deck) or slot in picks or len(picks) >= PLAYER_COUNT:
+                return None
+            picks.append(slot)
+    return PickSession(deck, picks)
 
 
 def red_team_indices(sticks):
@@ -420,6 +545,129 @@ def test_settings_json():
     print("  settings: JSON round-trip (all 7 options), v1.0.1 values kept, v1.0.0 migration, jokerScore coerced to -1..5")
 
 
+def test_interactive_pick():
+    """v1.0.5: 5 shuffled mystery sticks, players 0..3 tap one in turn, 1 leftover stick."""
+    check("STICK_COUNT is 5", STICK_COUNT == 5)
+    check("shuffled deck is always the full pool", all(is_valid_deck(shuffled_deck(random.Random(s))) for s in range(200)))
+    # Exhaustive: every distinct deck order (5!/(2!2!) = 30) × every ordered 4-slot pick sequence (5P4 = 120) = 3,600 sessions
+    deck_perms = sorted(set(itertools.permutations(STICK_POOL, STICK_COUNT)))
+    check("30 distinct 5-stick deck orders", len(deck_perms) == 30, str(len(deck_perms)))
+    complete_sessions = 0
+    for deck_perm in deck_perms:
+        deck = list(deck_perm)
+        check("deck has exactly 2R 2G 1J", is_valid_deck(deck))
+        for pick_order in itertools.permutations(range(STICK_COUNT), PLAYER_COUNT):
+            s = PickSession(deck)
+            check("fresh session has no picks", s.picks == [] and s.turn == 0 and not s.is_complete)
+            check("fresh session has all 5 slots free", s.remaining_slots == [0, 1, 2, 3, 4])
+            for step, slot in enumerate(pick_order):
+                check("turn equals picks made", s.turn == step)
+                check("not complete before 4 picks", not s.is_complete and s.leftover is None)
+                check("remaining = 5 - picked, in slot order",
+                      s.remaining_slots == [i for i in range(STICK_COUNT) if i not in s.picks]
+                      and len(s.remaining_slots) == STICK_COUNT - step)
+                check("sticks_from_session is None while picking", sticks_from_session(s) is None)
+                # duplicate pick of an already-taken slot is ignored (no duplicate sticks)
+                if step > 0:
+                    check("duplicate pick ignored", pick_slot(s, pick_order[step - 1]) is s and s.picks == list(pick_order[:step]))
+                # out-of-range slots are ignored
+                check("slot 5 ignored", pick_slot(s, STICK_COUNT) is s)
+                check("slot -1 ignored", pick_slot(s, -1) is s)
+                check("slot 99 ignored", pick_slot(s, 99) is s)
+                # a valid pick advances exactly one player and records its stick
+                s = pick_slot(s, slot)
+                check("pick applied to the right player", s.picks == list(pick_order[:step + 1]) and s.turn == step + 1)
+                check("no duplicate slots ever picked", len(set(s.picks)) == len(s.picks) and len(s.picks) == step + 1)
+                check("picked slot is now taken", s.is_taken(slot) and slot not in s.remaining_slots)
+                check("stick_of / slot_of record the deck stick", s.stick_of(step) == deck[slot] and s.slot_of(step) == slot)
+                check("unpicked players have no stick yet", s.stick_of(step + 1) is None and s.slot_of(step + 1) is None)
+                # an in-progress session code round-trips exactly
+                back = session_from_code(session_to_code(s))
+                check("partial session code roundtrip",
+                      back is not None and back.deck == s.deck and back.picks == s.picks)
+            complete_sessions += 1
+            # after the 4th pick the draw is complete: 1 leftover stick, pairing from picked sticks
+            check("session complete after 4 picks", s.is_complete and s.turn == PLAYER_COUNT)
+            check("exactly 1 leftover slot", len(s.remaining_slots) == 1)
+            leftover_slot = s.remaining_slots[0]
+            check("leftover stick = the single unpicked deck slot", s.leftover == deck[leftover_slot])
+            final = sticks_from_session(s)
+            check("sticks_from_session = deck at picked slots, in player order", final == [deck[i] for i in pick_order])
+            check("4 sticks dealt + 1 leftover = the exact pool", sorted(final + [s.leftover]) == sorted(STICK_POOL))
+            check("leftover_for_sticks agrees with the session", leftover_for_sticks(final) == s.leftover)
+            red = red_team_indices(final)
+            green = green_team_indices(final)
+            check("pairing from picked sticks is 2 vs 2",
+                  len(red) == 2 and len(green) == 2 and sorted(red + green) == [0, 1, 2, 3])
+            check("pairing uses each player's own picked stick",
+                  all(final[p] == deck[s.picks[p]] for p in range(PLAYER_COUNT)))
+            # a completed session ignores further picks, and auto-pick is a no-op
+            check("pick after completion ignored", pick_slot(s, leftover_slot) is s)
+            check("auto-pick on a complete session is a no-op", auto_pick_remaining(s) is s)
+            back = session_from_code(session_to_code(s))
+            check("complete session code roundtrip",
+                  back is not None and back.deck == s.deck and back.picks == s.picks and back.leftover == s.leftover)
+    check("3,600 complete interactive sessions covered (30 decks × 120 pick orders)",
+          complete_sessions == 30 * 120, str(complete_sessions))
+
+    # Random play: random taps (incl. invalid ones) + Auto-pick rest / Quick Draw
+    rng = random.Random(20261229)
+    for _ in range(3000):
+        deck = shuffled_deck(rng)
+        check("random deck valid", is_valid_deck(deck))
+        s = PickSession(deck)
+        k = rng.randrange(0, PLAYER_COUNT)
+        for _ in range(k):
+            slot = rng.choice(s.remaining_slots)
+            s = pick_slot(s, slot)
+            # stray taps: out-of-range slots or an already-taken slot must never change the session
+            bad_choices = [-2, -1, STICK_COUNT, 7] + s.picks
+            s = pick_slot(s, rng.choice(bad_choices))
+        check("random partial picks are all distinct", len(set(s.picks)) == len(s.picks) == k)
+        before = list(s.picks)
+        before_free = list(s.remaining_slots)
+        auto = auto_pick_remaining(s)
+        check("auto-pick completes the draw", auto.is_complete and auto.turn == PLAYER_COUNT)
+        check("auto-pick keeps the earlier picks", auto.picks[:len(before)] == before)
+        check("auto-pick takes the free slots in order", auto.picks[len(before):] == before_free[:PLAYER_COUNT - len(before)])
+        check("auto-pick leaves 1 leftover (the last free slot)",
+              auto.remaining_slots == [before_free[-1]] and auto.leftover == deck[before_free[-1]])
+        final = sticks_from_session(auto)
+        check("auto-pick deals 4 valid sticks", final is not None and len(final) == PLAYER_COUNT and leftover_for_sticks(final) == auto.leftover)
+        check("auto-pick is idempotent", auto_pick_remaining(auto) is auto)
+    # Quick Draw = auto-pick from a fresh deck: slots 0,1,2,3 go to players 0..3, slot 4 is left over
+    for _ in range(1000):
+        deck = shuffled_deck(rng)
+        q = auto_pick_remaining(PickSession(deck))
+        check("quick draw takes slots 0..3 in turn order", q.picks == [0, 1, 2, 3])
+        check("quick draw leftover is slot 4", q.leftover == deck[4] and q.remaining_slots == [4])
+        check("quick draw deals deck 0..3", sticks_from_session(q) == deck[:4] and leftover_for_sticks(deck[:4]) == deck[4])
+    # Quick Draw from a fresh shuffled deck has the same distribution as draw_sticks
+    check("quick draw head = drawSticks()", shuffled_deck(random.Random(7))[:4] == draw_sticks(random.Random(7)))
+
+    # leftover_for_sticks on explicit shapes
+    check("leftover [R,R,G,J] → G", leftover_for_sticks([RED, RED, GREEN, JOKER]) == GREEN)
+    check("leftover [R,G,G,J] → R", leftover_for_sticks([RED, GREEN, GREEN, JOKER]) == RED)
+    check("leftover [R,R,G,G] → J", leftover_for_sticks([RED, RED, GREEN, GREEN]) == JOKER)
+    check("leftover invalid [R,R,R,G] → None", leftover_for_sticks([RED, RED, RED, GREEN]) is None)
+    check("leftover [R,R,R,R] → None", leftover_for_sticks([RED, RED, RED, RED]) is None)
+    check("leftover short list → None", leftover_for_sticks([RED, RED, GREEN]) is None)
+
+    # Session code parsing (persisted across rotation / process death)
+    check("empty code → None", session_from_code("") is None)
+    check("4-letter deck rejected", session_from_code("RGGR") is None)
+    check("6-letter deck rejected", session_from_code("RGGRJG") is None)
+    check("bare deck code parses with no picks",
+          (lambda s: s is not None and s.deck == [RED, GREEN, GREEN, RED, JOKER] and s.picks == [])(session_from_code("RGGRJ")))
+    check("partial code parses",
+          (lambda s: s is not None and s.deck == [GREEN, RED, JOKER, GREEN, RED] and s.picks == [4, 1])(session_from_code("GRJGR:4,1")))
+    for bad in ["RRRRJ", "RRRJJ", "GGGGJ", "RGGRX", "jggrr", "RGGRJ:0,0", "RGGRJ:5", "RGGRJ:-1", "RGGRJ:a",
+                "RGGRJ:0,1,2,3,4", "RGGRJ:0,", " RRGRJ", "RGGRJ :0"]:
+        check(f"bad session code rejected: {bad!r}", session_from_code(bad) is None)
+    print("  interactive pick: 3,600 exhaustive sessions (30 decks × 120 pick orders) + 3,000 random partial/auto-pick runs")
+    print("    5 sticks → 4 unique picks → 1 leftover; duplicate/invalid taps ignored; auto-pick completes in slot order")
+
+
 def _load_strings(rel_path):
     root = ET.parse(os.path.join(REPO_ROOT, rel_path)).getroot()
     return {el.attrib["name"]: (el.text or "") for el in root.findall("string")}
@@ -454,8 +702,8 @@ def test_string_resources():
 
 def test_release_metadata():
     gradle = _read("app/build.gradle.kts")
-    check("versionCode = 5", re.search(r"versionCode\s*=\s*5\b", gradle) is not None)
-    check("versionName = 1.0.4", re.search(r'versionName\s*=\s*"1\.0\.4"', gradle) is not None)
+    check("versionCode = 6", re.search(r"versionCode\s*=\s*6\b", gradle) is not None)
+    check("versionName = 1.0.5", re.search(r'versionName\s*=\s*"1\.0\.5"', gradle) is not None)
     check("applicationId unchanged", 'applicationId = "com.hosungna.golfbbopgi"' in gradle)
     # Play App Bundle must keep values-ko/ on English phones too (language split disabled)
     check("bundle language enableSplit = false", re.search(r"bundle\s*\{[^}]*language\s*\{[^}]*enableSplit\s*=\s*false", gradle) is not None, gradle[gradle.find("bundle"):gradle.find("bundle") + 200])
@@ -473,7 +721,7 @@ def test_release_metadata():
         src = _read(rel)
         check(f"{os.path.basename(rel)} braces balanced", src.count("{") == src.count("}"), f"{src.count('{')} vs {src.count('}')}")
         check(f"{os.path.basename(rel)} parens balanced", src.count("(") == src.count(")"), f"{src.count('(')} vs {src.count(')')}")
-    print("  release metadata: versionCode 5 / versionName 1.0.4, bundle language split disabled, package + real AdMob IDs intact, 2-row selector wired")
+    print("  release metadata: versionCode 6 / versionName 1.0.5, bundle language split disabled, package + real AdMob IDs intact, 2-row selector wired")
 
 
 def test_locale_switch():
@@ -514,11 +762,11 @@ def test_cup_animation():
     check("no image/R.drawable cup artwork", "R.drawable" not in anim_kt)
     dep_lines = [l.strip() for l in gradle.splitlines() if l.strip().startswith("implementation(") or l.strip().startswith("debugImplementation(")]
     check("dependency list unchanged (9 implementation + 1 debug)", len(dep_lines) == 10, str(len(dep_lines)))
-    # ~0.8s quick animation
+    # ~0.65s quick animation (v1.0.5)
     m = re.search(r"const val DRAW_CUP_DURATION_MS\s*=\s*(\d+)", anim_kt)
     check("DRAW_CUP_DURATION_MS defined", m is not None)
     ms = int(m.group(1)) if m else 0
-    check("cup animation 0.75–0.9s", 750 <= ms <= 900, str(ms))
+    check("cup animation 0.6–0.7s (~0.65s)", 600 <= ms <= 700, str(ms))
     # Cup artwork: 5 sticks with the exact brief colors (2 red, 2 green, 1 black joker + gold star)
     check("cup red #C83E37", "0xFFC83E37" in anim_kt)
     check("cup green #2E9A59", "0xFF2E9A59" in anim_kt)
@@ -539,10 +787,10 @@ def test_cup_animation():
     check("AnimatedContent stage wired", "AnimatedContent(" in main_kt and "DrawCupStage(" in main_kt)
     check("cup replaces the 2x2 grid at StageHeight", "height(StageHeight)" in main_kt and "StageHeight = 173.dp" in main_kt)
     check("idle shows resting cup", "DrawCup(modifier = Modifier.size(width = 58.dp, height = 62.dp))" in main_kt)
-    check("double-tap guard in startDraw", "fun startDraw() {\n        if (shuffling) return" in main_kt)
-    check("Draw button disabled while shuffling", "enabled = !shuffling" in main_kt)
+    check("double-tap guard in startDraw", "fun startDraw(quick: Boolean) {\n        if (shaking) return" in main_kt)
+    check("Draw button disabled while shaking / picking", "enabled = phase == DrawPhase.IDLE || phase == DrawPhase.COMPLETE" in main_kt)
     check("old 8-frame shuffle loop removed", "shuffleFrames" not in main_kt and "frameIdx" not in main_kt and "frames.getOrNull" not in main_kt)
-    check("finishDraw lands the pre-chosen draw", "fun finishDraw()" in main_kt and "onDrawComplete(finalSticks, names)" in main_kt)
+    check("finishDraw lands the pre-chosen draw", "fun completeSession(final: PickSession)" in main_kt and "onDrawComplete(finalSticks, names)" in main_kt)
     check("cup stage progress 0→1 with Animatable", "Animatable(0f)" in anim_kt and "progress.animateTo(" in anim_kt)
     # All three Kotlin files: zero stringResource(, balanced braces/parens, no host ctx.getString / Locale.getDefault
     for rel in ["app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt",
@@ -559,12 +807,94 @@ def test_cup_animation():
     print(f"  cup animation: Canvas+Animatable 뽑기 통 {ms}ms (±14° wobble, jitter, stick pop, ticks), 2R+2G+1J sticks, AnimatedContent reveal, reduced-motion respected, 0 stringResource")
 
 
+def test_interactive_ui():
+    """v1.0.5 static wiring: 5 fanned mystery sticks, per-player tap reveal, Quick Draw / Auto-pick rest, reset."""
+    main_kt = _read("app/src/main/java/com/hosungna/golfbbopgi/MainActivity.kt")
+    logic_kt = _read("app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt")
+    en = _load_strings("app/src/main/res/values/strings.xml")
+    ko = _load_strings("app/src/main/res/values-ko/strings.xml")
+
+    # Pure pick state machine lives in GameLogic.kt
+    for token in ["const val STICK_COUNT = 5", "fun shuffledDeck(", "fun isValidDeck(", "data class PickSession(",
+                  "fun pickSlot(", "fun autoPickRemaining(", "fun sticksFromSession(", "fun leftoverForSticks(",
+                  "fun sessionToCode(", "fun sessionFromCode("]:
+        check(f"GameLogic has {token.strip()}", token in logic_kt)
+
+    # DrawScreen wiring: start → 0.65s cup → 5 sticks → pick → auto-advance → complete
+    check("session hoisted for rotation + KO/EN switch (rememberSaveable)",
+          "var sessionCode by rememberSaveable" in main_kt and "sessionFromCode(sessionCode)" in main_kt
+          and "sessionToCode(it)" in main_kt)
+    check("DrawScreen takes session + onSessionChange", "session: PickSession?," in main_kt and "onSessionChange: (PickSession?) -> Unit," in main_kt)
+    check("startDraw shuffles all 5 sticks into a fresh session",
+          "val fresh = PickSession(shuffledDeck(Random.Default))" in main_kt and "onSessionChange(fresh)" in main_kt)
+    check("four phases wired", all(p in main_kt for p in ["DrawPhase.IDLE", "DrawPhase.SHAKING", "DrawPhase.PICKING", "DrawPhase.COMPLETE"]))
+    check("three stage modes wired", all(p in main_kt for p in ["StageMode.CUP", "StageMode.PICK", "StageMode.GRID"]))
+    check("cup hands off to the pick row", "onAnimationEnd = { onShakeEnd() }" in main_kt and "StageMode.PICK ->" in main_kt)
+    check("PickRowStage drawn for the pick mode", "PickRowStage(" in main_kt and "private fun PickRowStage(" in main_kt)
+    check("5 slots looped over the deck (STICK_COUNT)", "for (slot in session.deck.indices)" in main_kt and "(STICK_COUNT - 1) / 2f" in main_kt)
+    check("fanned row (±7° per slot around bottom pivot)", "(slot - center) * 3.5f" in main_kt and "rotationZ = rot" in main_kt and "TransformOrigin(0.5f, 0.92f)" in main_kt)
+    check("touch target >= 48dp", "heightIn(min = 48.dp)" in main_kt and "weight(1f)" in main_kt)
+    check("mystery back is wooden/gold and numbered",
+          "private fun MysteryStickBack(" in main_kt and "WoodLight, WoodMid, WoodDark" in main_kt and 'Text("$number"' in main_kt and 'Text("?", color = Gold' in main_kt)
+    check("revealed stick turns over in its color with a spring",
+          "private fun RevealedStick(" in main_kt and "Animatable(0.72f)" in main_kt and "DampingRatioMediumBouncy" in main_kt
+          and "Stick.JOKER -> JokerDark" in main_kt and "Stick.JOKER -> \"★\"" in main_kt)
+    check("pick records the stick + haptic pop + reveal flash",
+          "val next = pickSlot(s, slot)" in main_kt and "onSessionChange(next)" in main_kt
+          and "revealingSlot = slot" in main_kt and "HapticFeedbackConstants.CLOCK_TICK" in main_kt)
+    check("reveal flash clears automatically (~0.45s)", "delay(450)" in main_kt and "revealingSlot = null" in main_kt)
+    check("taken sticks fade with the player's initial + check mark",
+          "ownerInitial = names.getOrElse(owner) { \"\" }.take(1)" in main_kt and "dim = true" in main_kt and 'Text("✓"' in main_kt)
+    check("last pick completes the session automatically", "if (next.isComplete) completeSession(next)" in main_kt)
+    check("completion records draw + history once via onDrawComplete",
+          "val finalSticks = sticksFromSession(final) ?: return" in main_kt and "onDrawComplete(finalSticks, names)" in main_kt)
+    check("2×2 grid sits below the pick row while picking", "if (picking && session != null)" in main_kt and "List(PLAYER_COUNT) { p -> session.stickOf(p) }" in main_kt)
+    check("current player's card is highlighted with a pick hint", "highlightPlayer = session.turn" in main_kt and "highlighted -> str(R.string.pick_turn_hint)" in main_kt)
+    check("prompt banner shows '{name} 차례 · 막대를 고르세요' via pick_prompt", "str(R.string.pick_prompt, names.getOrElse(session.turn) { \"\" })" in main_kt)
+    check("progress + leftover surfaced in PairingCard",
+          "str(R.string.pick_progress, session?.picks?.size ?: 0, PLAYER_COUNT)" in main_kt and "leftoverForSticks(sticks)?.let" in main_kt
+          and "str(R.string.pick_leftover, stickPlainLabel(leftover))" in main_kt)
+    check("primary button labels: Start Draw / Picking... / Draw again / Drawing...",
+          all(x in main_kt for x in ["DrawPhase.SHAKING -> R.string.draw_shuffling", "DrawPhase.PICKING -> R.string.draw_picking",
+                                      "DrawPhase.IDLE -> R.string.draw_button", "DrawPhase.COMPLETE -> R.string.draw_again"]))
+    check("secondary text button: Quick Draw ↔ Auto-pick rest",
+          "if (phase != DrawPhase.SHAKING) {" in main_kt and "if (phase == DrawPhase.PICKING) autoPickRest() else startDraw(quick = true)" in main_kt
+          and "str(if (phase == DrawPhase.PICKING) R.string.auto_pick_rest else R.string.quick_draw)" in main_kt)
+    check("Quick Draw deals all 4 automatically after the shake",
+          "if (quickAfterShake) completeSession(autoPickRemaining(s))" in main_kt and "if (quick) completeSession(autoPickRemaining(fresh))" in main_kt)
+    check("Auto-pick rest completes remaining picks", "fun autoPickRest()" in main_kt and "completeSession(autoPickRemaining(s))" in main_kt)
+    check("reset clears picks + colors → resting cup",
+          "fun resetAll()" in main_kt and "onSessionChange(null)\n        onSticksChange(null)" in main_kt)
+    check("reset shown during picking too", "if (sticks != null || session != null) {" in main_kt)
+    check("reduced motion skips the 0.65s shake (straight to picking / quick deal)", "if (prefersReducedMotion(ctx)) {" in main_kt)
+
+    # Exact strings required by the brief (KO + EN text parity)
+    check("KO pick_prompt exact", ko.get("pick_prompt") == "%1$s 차례 · 막대를 고르세요", repr(ko.get("pick_prompt")))
+    check("EN pick_prompt exact", en.get("pick_prompt") == "%1$s\\'s turn · Pick a stick", repr(en.get("pick_prompt")))
+    check("KO draw_button = 뽑기 시작", ko.get("draw_button") == "뽑기 시작", repr(ko.get("draw_button")))
+    check("EN draw_button = Start Draw", en.get("draw_button") == "Start Draw", repr(en.get("draw_button")))
+    check("KO quick_draw = 한번에 뽑기", ko.get("quick_draw") == "한번에 뽑기", repr(ko.get("quick_draw")))
+    check("EN quick_draw = Quick Draw", en.get("quick_draw") == "Quick Draw", repr(en.get("quick_draw")))
+    check("KO auto_pick_rest = 나머지 자동 뽑기", ko.get("auto_pick_rest") == "나머지 자동 뽑기", repr(ko.get("auto_pick_rest")))
+    check("EN auto_pick_rest = Auto-pick rest", en.get("auto_pick_rest") == "Auto-pick rest", repr(en.get("auto_pick_rest")))
+    check("KO pick_progress format args", ko.get("pick_progress") == "%1$d / %2$d 선택됨", repr(ko.get("pick_progress")))
+    check("EN pick_progress format args", en.get("pick_progress") == "%1$d of %2$d picked", repr(en.get("pick_progress")))
+    check("KO pick_leftover format arg", ko.get("pick_leftover") == "남은 막대: %1$s", repr(ko.get("pick_leftover")))
+    check("EN pick_leftover format arg", en.get("pick_leftover") == "Leftover: %1$s", repr(en.get("pick_leftover")))
+    for key in ["pick_prompt", "pick_done", "pick_progress", "pick_leftover", "pick_turn_hint", "pick_wait",
+                "draw_picking", "quick_draw", "auto_pick_rest"]:
+        check(f"new string {key} in both EN and KO", key in en and key in ko and en[key] != "" and ko[key] != "")
+    # Every new string is read through str() (dynamic resources included) — zero stringResource
+    check("zero stringResource in all Kotlin", all("stringResource(" not in _read(f"app/src/main/java/com/hosungna/golfbbopgi/{n}") for n in ["GameLogic.kt", "MainActivity.kt", "DrawCupAnimation.kt"]))
+    print("  interactive UI: 5-slot fanned row, per-pick spring reveal + haptic, auto-advance, prompt banner, Quick Draw / Auto-pick rest, reset, KO+EN strings")
+
+
 def main():
-    print("골프 뽑기 (Golf Bbopgi) v1.0.4 logic verification")
+    print("골프 뽑기 (Golf Bbopgi) v1.0.5 logic verification")
     for fn in [test_pool_and_draw, test_team_formation, test_joker_score_and_readout,
                test_code_roundtrip, test_history, test_settings_json,
-               test_string_resources, test_release_metadata, test_locale_switch,
-               test_cup_animation]:
+               test_interactive_pick, test_string_resources, test_release_metadata,
+               test_locale_switch, test_cup_animation, test_interactive_ui]:
         print(f"- {fn.__name__}")
         fn()
     print(f"\nALL TESTS PASSED ({PASS} assertions)")
