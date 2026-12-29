@@ -15,9 +15,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,7 +76,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -96,8 +102,6 @@ import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.MobileAds
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -118,6 +122,9 @@ private val CardWhite = Color(0xFFFFFFFF)
 private val Ink = Color(0xFF1E2A24)
 private val Muted = Color(0xFF6B7168)
 private val BorderSoft = Color(0xFFDDD7C6)
+
+// Height of the 2×2 player-card grid (2 × 82dp cards + 9dp gap) — the cup stage matches it.
+private val StageHeight = 173.dp
 
 // Stick colors
 private val RedStick = Color(0xFFC63D2F)
@@ -280,39 +287,41 @@ fun DrawScreen(
     val haptic = LocalHapticFeedback.current
     val view = LocalView.current
     val vibrator = remember(ctx) { ctx.getSystemService(Vibrator::class.java) }
-    val scope = rememberCoroutineScope()
 
     val names = (0 until PLAYER_COUNT).map { i ->
         settings.names.getOrNull(i)?.takeIf { it.isNotBlank() } ?: str(R.string.player_n, i + 1)
     }
 
     var shuffling by remember { mutableStateOf(false) }
-    var frames by remember { mutableStateOf(emptyList<List<Stick>>()) }
-    var frameIdx by remember { mutableStateOf(0) }
+    var drawToken by remember { mutableStateOf(0) }
+    var pendingSticks by remember { mutableStateOf<List<Stick>?>(null) }
     var revealKey by remember { mutableStateOf(0) }
     var showHistory by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Int?>(null) }
 
+    // Lands the already-chosen draw once the cup animation settles: save it, pop the cards, reveal haptic.
+    fun finishDraw() {
+        val finalSticks = pendingSticks ?: return
+        pendingSticks = null
+        onDrawComplete(finalSticks, names)
+        revealKey += 1
+        shuffling = false
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        vibrate(vibrator, 90L)
+    }
+
     fun startDraw() {
         if (shuffling) return
         val finalSticks = drawSticks(Random.Default)
-        val shuffleFrames = List(8) { drawSticks(Random.Default) }
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         vibrate(vibrator, 35L)
-        shuffling = true
-        frames = shuffleFrames
-        frameIdx = 0
-        scope.launch {
-            for (k in shuffleFrames.indices) {
-                frameIdx = k
-                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                delay(75L)
-            }
-            onDrawComplete(finalSticks, names)
-            revealKey += 1
-            shuffling = false
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            vibrate(vibrator, 90L)
+        pendingSticks = finalSticks
+        if (prefersReducedMotion(ctx)) {
+            // System "Remove animations" is on: skip the cup and reveal the draw at once.
+            finishDraw()
+        } else {
+            drawToken += 1
+            shuffling = true
         }
     }
 
@@ -341,25 +350,55 @@ fun DrawScreen(
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            // 4 player name cards (2×2 grid)
-            for (row in 0 until 2) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (col in 0 until 2) {
-                        val p = row * 2 + col
-                        val shownStick = if (shuffling) {
-                            frames.getOrNull(frameIdx)?.getOrNull(p)
-                        } else {
-                            sticks?.getOrNull(p)
+            // Stage: the 4 player cards (2×2 grid), or the shaking draw cup while a draw runs
+            AnimatedContent(
+                targetState = shuffling,
+                modifier = Modifier.fillMaxWidth(),
+                transitionSpec = {
+                    if (targetState) {
+                        // Cards → shaking cup: quick, snappy swap
+                        (fadeIn(tween(110)) + scaleIn(initialScale = 0.86f, animationSpec = tween(150))) togetherWith
+                            (fadeOut(tween(100)) + scaleOut(targetScale = 0.94f, animationSpec = tween(100)))
+                    } else {
+                        // Cup → drawn cards: springy reveal
+                        (fadeIn(tween(180)) + scaleIn(
+                            initialScale = 0.84f,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioMediumBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                        )) togetherWith
+                            (fadeOut(tween(160)) + scaleOut(targetScale = 1.06f, animationSpec = tween(160)))
+                    }
+                },
+                label = "drawStage"
+            ) { drawing ->
+                if (drawing) {
+                    DrawCupStage(
+                        drawToken = drawToken,
+                        onAnimationEnd = { finishDraw() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(StageHeight)
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        for (row in 0 until 2) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                for (col in 0 until 2) {
+                                    val p = row * 2 + col
+                                    PlayerCard(
+                                        modifier = Modifier.weight(1f),
+                                        name = names[p],
+                                        stick = sticks?.getOrNull(p),
+                                        jokerScore = settings.jokerScore,
+                                        revealKey = revealKey,
+                                        editEnabled = !shuffling,
+                                        onEdit = { editing = p }
+                                    )
+                                }
+                            }
                         }
-                        PlayerCard(
-                            modifier = Modifier.weight(1f),
-                            name = names[p],
-                            stick = shownStick,
-                            jokerScore = settings.jokerScore,
-                            revealKey = revealKey,
-                            editEnabled = !shuffling,
-                            onEdit = { editing = p }
-                        )
                     }
                 }
             }
@@ -739,13 +778,20 @@ private fun PairingCard(sticks: List<Stick>?, shuffling: Boolean, names: List<St
                     fontSize = 16.sp,
                     textAlign = TextAlign.Center
                 )
-                sticks == null -> Text(
-                    str(R.string.draw_prompt),
-                    color = Muted,
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 18.sp
-                )
+                sticks == null -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Calm resting 뽑기 통 with its 5 sticks peeking out
+                    DrawCup(modifier = Modifier.size(width = 58.dp, height = 62.dp))
+                    Text(
+                        str(R.string.draw_prompt),
+                        color = Muted,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Start,
+                        lineHeight = 18.sp
+                    )
+                }
                 else -> {
                     val red = redTeamIndices(sticks)
                     val green = greenTeamIndices(sticks)

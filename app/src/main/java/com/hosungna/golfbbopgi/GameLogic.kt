@@ -5,7 +5,7 @@ import org.json.JSONObject
 import kotlin.random.Random
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 골프 뽑기 (Golf Bbopgi) v1.0.3 — pure one-screen color-draw logic.
+// 골프 뽑기 (Golf Bbopgi) v1.0.4 — pure one-screen color-draw logic.
 // No Android UI dependencies here so the rules stay transparent and mirror the
 // Python test script in tools/.
 // ─────────────────────────────────────────────────────────────────────────────
