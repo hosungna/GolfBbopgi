@@ -25,6 +25,10 @@
     <string name="joker_par">파 0</string>
     <string name="joker_bogey">보기 +1</string>
     <string name="joker_double">더블 +2</string>
+    <string name="joker_triple">트리플 +3</string>
+    <string name="joker_quad">쿼드 +4</string>
+    <string name="joker_double_par">양파 +5</string>
+    <string name="joker_double_par_short">양파 +5</string>
 
     <!-- Draw -->
     <string name="draw_prompt">아래 [뽑기] 버튼을 눌러 색깔을 뽑아보세요</string>
