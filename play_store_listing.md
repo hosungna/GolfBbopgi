@@ -1,6 +1,6 @@
-# 골프 뽑기 (Golf Bbopgi) — Play Store listing (v1.0.2)
+# 골프 뽑기 (Golf Bbopgi) — Play Store listing (v1.0.3)
 
-**App ID:** `com.hosungna.golfbbopgi` · **Category:** Sports · **Price:** Free with ads · **Version:** 1.0.2 (versionCode 3)
+**App ID:** `com.hosungna.golfbbopgi` · **Category:** Sports · **Price:** Free with ads · **Version:** 1.0.3 (versionCode 4)
 
 ## App name (30 chars max)
 - Korean: `골프 뽑기 - 색깔 뽑기 골프 내기` (19 chars)

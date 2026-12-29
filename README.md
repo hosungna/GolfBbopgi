@@ -2,11 +2,13 @@
 
 A pure, ultra-simple **one-screen color-stick draw app** for the Korean 4-player golf game **뽑기**. Tap one big Draw button: 4 sticks come out of the classic pool (Red, Red, Green, Green, Black Joker) and the two teams appear immediately, with a customizable **Joker score** you can change before or after any draw.
 
-**Package:** `com.hosungna.golfbbopgi` · **Version:** 1.0.2 (versionCode 3) · **minSdk 24 / targetSdk 36 / compileSdk 36**
+**Package:** `com.hosungna.golfbbopgi` · **Version:** 1.0.3 (versionCode 4) · **minSdk 24 / targetSdk 36 / compileSdk 36**
 
 Build stack (same proven stack as My Golf Handicap): Android Gradle Plugin 8.7.3, Kotlin 2.0.21, Compose BOM 2024.12.01, material3, material-icons-core 1.7.6, play-services-ads 23.6.0, Gradle 8.10.2 (GitHub Actions `gradle/actions/setup-gradle`).
 
-## What v1.0.2 does (one screen, Masters Emerald & Gold)
+## What v1.0.3 does (one screen, Masters Emerald & Gold)
+
+- **KO | EN live language switch fixed**: every label is now read via `LocalStrings` (`LocalizedStrings(localized.resources).get(...)`) from a `Configuration` that sets both `Locale` and `LocaleList`, with `LocalContext`, `LocalConfiguration` and `LocalStrings` all provided and the content wrapped in `key(lang)` — no Compose `stringResource()` cache is involved. `app/build.gradle.kts` also sets `bundle { language { enableSplit = false } }`, so Google Play keeps both `values/` (English) and `values-ko/` (Korean) in the base module on every phone instead of shipping Korean only to Korean-locale devices.
 
 - **Top bar**: `골프 뽑기` / `Golf Bbopgi` title, compact `KO | EN` toggle pill, and a small History icon that opens a modal sheet with the last 10 draws and a Clear button.
 - **4 player cards (2×2)**: default names `플레이어 1..4` / `Player 1..4`; tap a card to edit the name; names auto-save to SharedPreferences so the regular foursome never retypes them. Once drawn, each card lights up in its stick color:
@@ -41,7 +43,7 @@ golfbbopgi-repo/
   play_store_listing.md
   tools/logic_test.py                         → Python mirror of the draw/pairing/history logic + unit tests
   tools/make_icons.py                         → Pillow generator for icon, feature graphic, mipmaps
-  app/build.gradle.kts                        → versionCode 3, versionName "1.0.2"
+  app/build.gradle.kts                        → versionCode 4, versionName "1.0.3", bundle language enableSplit = false
   app/src/main/AndroidManifest.xml            → real AdMob App ID + VIBRATE permission
   app/src/main/java/com/hosungna/golfbbopgi/
       GameLogic.kt                            → draw, team pairing, joker labels, JSON persistence
