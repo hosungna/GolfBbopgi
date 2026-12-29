@@ -31,11 +31,22 @@
     <string name="joker_double_par_short">양파 +5</string>
 
     <!-- Draw -->
-    <string name="draw_prompt">아래 [뽑기] 버튼을 눌러 색깔을 뽑아보세요</string>
-    <string name="draw_button">뽑기</string>
+    <string name="draw_prompt">아래 [뽑기 시작] 버튼을 눌러 막대를 뽑아보세요</string>
+    <string name="draw_button">뽑기 시작</string>
     <string name="draw_again">다시 뽑기</string>
     <string name="draw_shuffling">뽑는 중...</string>
+    <string name="draw_picking">고르는 중...</string>
+    <string name="quick_draw">한번에 뽑기</string>
+    <string name="auto_pick_rest">나머지 자동 뽑기</string>
     <string name="reset_hide">숨기기</string>
+
+    <!-- Pick your own stick (v1.0.5) -->
+    <string name="pick_prompt">%1$s 차례 · 막대를 고르세요</string>
+    <string name="pick_done">뽑기 완료</string>
+    <string name="pick_progress">%1$d / %2$d 선택됨</string>
+    <string name="pick_leftover">남은 막대: %1$s</string>
+    <string name="pick_turn_hint">막대를 고르세요</string>
+    <string name="pick_wait">대기</string>
 
     <!-- History -->
     <string name="history_title">최근 뽑기 기록</string>
