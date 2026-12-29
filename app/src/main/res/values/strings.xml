@@ -31,11 +31,22 @@
     <string name="joker_double_par_short">Max +5</string>
 
     <!-- Draw -->
-    <string name="draw_prompt">Tap Draw to pick teams</string>
-    <string name="draw_button">Draw</string>
+    <string name="draw_prompt">Tap Start Draw to pick your stick</string>
+    <string name="draw_button">Start Draw</string>
     <string name="draw_again">Draw again</string>
     <string name="draw_shuffling">Drawing...</string>
+    <string name="draw_picking">Picking...</string>
+    <string name="quick_draw">Quick Draw</string>
+    <string name="auto_pick_rest">Auto-pick rest</string>
     <string name="reset_hide">Reset</string>
+
+    <!-- Pick your own stick (v1.0.5) -->
+    <string name="pick_prompt">%1$s\'s turn · Pick a stick</string>
+    <string name="pick_done">Draw complete</string>
+    <string name="pick_progress">%1$d of %2$d picked</string>
+    <string name="pick_leftover">Leftover: %1$s</string>
+    <string name="pick_turn_hint">Pick a stick</string>
+    <string name="pick_wait">Waiting</string>
 
     <!-- History -->
     <string name="history_title">Recent draws</string>
