@@ -1,22 +1,30 @@
 #!/usr/bin/env python3
-"""Python mirror + unit tests for golfbbopgi-repo GameLogic.kt.
+"""Python mirror + unit tests for golfbbopgi-repo GameLogic.kt (v1.0.1).
 
 Run:  python3 tools/logic_test.py
 
 Every function below mirrors the Kotlin function of the same name in
-app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt so the draw,
-team formation, Joker scoring, 배판 carryover, OECD badge, penalty /
-bonus split and settlement transfer math can be verified independently.
+app/src/main/java/com/hosungna/golfbbopgi/GameLogic.kt so the 5-stick draw,
+2v2 team pairing with the Joker joining the solo color, the Joker score
+labels/pill, the last-10 history and the settings/history JSON can be
+verified independently.
 """
 import itertools
+import json
 import random
 import sys
 
-HOLE_COUNT = 18
 PLAYER_COUNT = 4
-MAX_MULTIPLIER = 1024
+HISTORY_MAX = 10
+DEFAULT_JOKER_SCORE = 1
 RED, GREEN, JOKER = "R", "G", "J"
 STICK_POOL = [RED, RED, GREEN, GREEN, JOKER]
+JOKER_SCORE_OPTIONS = [-1, 0, 1, 2]
+
+# Mirror of jokerScoreLabelRes() → string resource key
+JOKER_LABEL_RES = {-1: "joker_birdie", 0: "joker_par", 1: "joker_bogey", 2: "joker_double"}
+JOKER_LABELS_KO = {"joker_birdie": "버디 -1", "joker_par": "파 0", "joker_bogey": "보기 +1", "joker_double": "더블 +2"}
+JOKER_LABELS_EN = {"joker_birdie": "Birdie -1", "joker_par": "Par 0", "joker_bogey": "Bogey +1", "joker_double": "Double +2"}
 
 
 # ── Mirrors of GameLogic.kt ──────────────────────────────────────────────────
@@ -28,8 +36,8 @@ def draw_sticks(rng):
 
 
 def red_team_indices(sticks):
-    reds = [i for i in range(PLAYER_COUNT) if sticks[i] == RED]
-    joker = next((i for i in range(PLAYER_COUNT) if sticks[i] == JOKER), None)
+    reds = [i for i in range(PLAYER_COUNT) if i < len(sticks) and sticks[i] == RED]
+    joker = next((i for i in range(PLAYER_COUNT) if i < len(sticks) and sticks[i] == JOKER), None)
     return reds if (len(reds) == 2 or joker is None) else sorted(reds + [joker])
 
 
@@ -38,137 +46,101 @@ def green_team_indices(sticks):
     return [i for i in range(PLAYER_COUNT) if i not in red]
 
 
-def applied_score(sticks, player, actual, joker_score):
-    return joker_score if sticks[player] == JOKER else actual
+def joker_index_of(sticks):
+    return next((i for i in range(PLAYER_COUNT) if i < len(sticks) and sticks[i] == JOKER), -1)
 
 
-def evaluate_hole(hole, joker_score):
-    sticks = hole.get("sticks")
-    if sticks is None:
+def has_joker(indices, sticks):
+    return any(i < len(sticks) and sticks[i] == JOKER for i in indices)
+
+
+def score_num(score):
+    return f"+{score}" if score > 0 else f"{score}"
+
+
+def joker_score_label_res(score):
+    return JOKER_LABEL_RES[-1 if score == -1 else 0 if score == 0 else 1 if score == 1 else 2]
+
+
+def sticks_to_code(sticks):
+    return "".join(sticks)
+
+
+def sticks_from_code(code):
+    if len(code) != PLAYER_COUNT:
         return None
+    out = []
+    for ch in code:
+        if ch in (RED, GREEN, JOKER):
+            out.append(ch)
+        else:
+            return None
+    valid = out.count(RED) <= 2 and out.count(GREEN) <= 2 and out.count(JOKER) <= 1
+    return out if valid else None
+
+
+def add_history(history, record):
+    return ([record] + list(history))[:HISTORY_MAX]
+
+
+def team_side_text(indices, sticks, names, joker_score):
+    members = " · ".join((f"⚫ {names[i]}" if sticks[i] == JOKER else names[i]) for i in indices)
+    return f"{members} ({score_num(joker_score)})" if has_joker(indices, sticks) else members
+
+
+def pairing_text(sticks, names, joker_score):
+    """The annotated readout minus styling: 🔴 red side   VS   🟢 green side."""
     red = red_team_indices(sticks)
     green = green_team_indices(sticks)
-    scores = hole["scores"]
-    red_total = sum(applied_score(sticks, i, scores[i], joker_score) for i in red)
-    green_total = sum(applied_score(sticks, i, scores[i], joker_score) for i in green)
-    if red_total < green_total:
-        winner = 1
-    elif green_total < red_total:
-        winner = 2
-    else:
-        winner = 0
-    return {"red_team": red, "green_team": green,
-            "red_total": red_total, "green_total": green_total, "winner": winner}
+    return f"🔴 {team_side_text(red, sticks, names, joker_score)}   VS   🟢 {team_side_text(green, sticks, names, joker_score)}"
 
 
-def hole_multipliers(holes, joker_score):
-    out = []
-    carry = 1
-    for h in holes:
-        out.append(carry)
-        if h.get("completed"):
-            res = evaluate_hole(h, joker_score)
-            carry = min(carry * 2, MAX_MULTIPLIER) if (res and res["winner"] == 0) else 1
-    return out
+def settings_to_json(names, joker_score, lang):
+    return json.dumps({"names": list(names), "jokerScore": joker_score, "lang": lang})
 
 
-def hole_balance_deltas(hole, multiplier, joker_score, stake):
-    d = [0] * PLAYER_COUNT
-    res = evaluate_hole(hole, joker_score)
-    if res and res["winner"] != 0:
-        amt = stake * multiplier
-        for i in res["red_team"]:
-            d[i] += amt if res["winner"] == 1 else -amt
-        for i in res["green_team"]:
-            d[i] += amt if res["winner"] == 2 else -amt
-    for ev in hole.get("events", []):
-        for p in range(PLAYER_COUNT):
-            d[p] += ev["deltas"][p]
-    return d
+def settings_from_json(text):
+    """Mirror of settingsFromJson(): accepts v1.0.1 and v1.0.0 settings JSON, coerces jokerScore to -1..2."""
+    try:
+        o = json.loads(text)
+        names_arr = o.get("names") if isinstance(o.get("names"), list) else None
+        names = [str(names_arr[i])[:12] if names_arr and i < len(names_arr) else "" for i in range(PLAYER_COUNT)]
+        lang = o.get("lang", "KO")
+        if lang not in ("KO", "EN"):
+            lang = "KO"
+        joker = int(o.get("jokerScore", DEFAULT_JOKER_SCORE))
+        joker = max(-1, min(2, joker))
+        return {"names": names, "jokerScore": joker, "lang": lang}
+    except Exception:
+        return None
 
 
-def compute_balances(game, settings):
-    mults = hole_multipliers(game["holes"], settings["jokerScore"])
-    bal = [0] * PLAYER_COUNT
-    for i, h in enumerate(game["holes"]):
-        d = hole_balance_deltas(h, mults[i], settings["jokerScore"], settings["stake"])
-        for p in range(PLAYER_COUNT):
-            bal[p] += d[p]
-    return bal
+def history_to_json(records):
+    return json.dumps([
+        {"sticks": sticks_to_code(r["sticks"]), "names": list(r["names"]), "joker": r["jokerScore"], "t": r["timeMillis"]}
+        for r in records
+    ], ensure_ascii=False)
 
 
-def is_oecd_qualified(balance, settings):
-    return settings["oecdOn"] and balance >= settings["buyIn"]
-
-
-def split_amount(total, count):
-    if count <= 0:
+def history_from_json(text):
+    try:
+        arr = json.loads(text)
+        out = []
+        for o in arr:
+            sticks = sticks_from_code(o.get("sticks", ""))
+            if sticks is None:
+                continue
+            n = o.get("names") if isinstance(o.get("names"), list) else []
+            names = [str(n[p]) if p < len(n) else "" for p in range(PLAYER_COUNT)]
+            out.append({
+                "sticks": sticks,
+                "names": names,
+                "jokerScore": max(-1, min(2, int(o.get("joker", DEFAULT_JOKER_SCORE)))),
+                "timeMillis": int(o.get("t", 0)),
+            })
+        return out[:HISTORY_MAX]
+    except Exception:
         return []
-    base, rem = divmod(total, count)
-    return [base + (1 if i < rem else 0) for i in range(count)]
-
-
-def penalty_recipients(player, balances, buy_in):
-    others = [i for i in range(PLAYER_COUNT) if i != player]
-    non_oecd = [i for i in others if balances[i] < buy_in]
-    return non_oecd if non_oecd else others
-
-
-def make_penalty_event(player, kind, amount, balances, buy_in):
-    recipients = penalty_recipients(player, balances, buy_in)
-    shares = split_amount(amount, len(recipients))
-    d = [0] * PLAYER_COUNT
-    d[player] -= amount
-    for idx, r in enumerate(recipients):
-        d[r] += shares[idx]
-    return {"kind": kind, "player": player, "amount": amount, "deltas": d}
-
-
-def make_bonus_event(player, kind, amount):
-    payers = [i for i in range(PLAYER_COUNT) if i != player]
-    shares = split_amount(amount, len(payers))
-    d = [0] * PLAYER_COUNT
-    d[player] += amount
-    for idx, p in enumerate(payers):
-        d[p] -= shares[idx]
-    return {"kind": kind, "player": player, "amount": amount, "deltas": d}
-
-
-def settlement_transfers(balances):
-    rem = list(balances)
-    out = []
-    while True:
-        debtors = [i for i in range(PLAYER_COUNT) if rem[i] < 0]
-        creditors = [i for i in range(PLAYER_COUNT) if rem[i] > 0]
-        if not debtors or not creditors:
-            break
-        debtor = min(debtors, key=lambda i: rem[i])
-        creditor = max(creditors, key=lambda i: rem[i])
-        amount = min(-rem[debtor], rem[creditor])
-        out.append((debtor, creditor, amount))
-        rem[debtor] += amount
-        rem[creditor] -= amount
-    return out
-
-
-def format_money(amount, symbol, signed=False):
-    body = f"{abs(amount):,}"
-    sign = "+" if (amount > 0 and signed) else ("-" if amount < 0 else "")
-    return sign + symbol + body
-
-
-def _hole(scores=(0, 0, 0, 0), sticks=None, events=None, completed=False):
-    return {"scores": list(scores), "sticks": sticks, "events": list(events or []), "completed": completed}
-
-
-def _game(holes):
-    full = list(holes) + [_hole() for _ in range(HOLE_COUNT - len(holes))]
-    return {"holes": full[:HOLE_COUNT]}
-
-
-def _settings(stake=10, buy_in=30, joker=1, penalty=5, oecd_on=True):
-    return {"stake": stake, "buyIn": buy_in, "jokerScore": joker,
-            "penaltyAmount": penalty, "oecdOn": oecd_on}
 
 
 PASS = 0
@@ -183,8 +155,10 @@ def check(name, cond, detail=""):
 
 
 def test_pool_and_draw():
-    check("pool composition", STICK_POOL.count(RED) == 2 and STICK_POOL.count(GREEN) == 2 and STICK_POOL.count(JOKER) == 1)
-    rng = random.Random(20261228)
+    check("pool is exactly [R,R,G,G,J]", STICK_POOL == [RED, RED, GREEN, GREEN, JOKER])
+    check("joker score options exactly [-1,0,1,2]", JOKER_SCORE_OPTIONS == [-1, 0, 1, 2])
+    check("default joker score is Bogey +1", DEFAULT_JOKER_SCORE == 1)
+    rng = random.Random(20261229)
     n = 40000
     missing_joker = missing_red = missing_green = 0
     marg_counts = [[0, 0, 0] for _ in range(PLAYER_COUNT)]
@@ -192,7 +166,6 @@ def test_pool_and_draw():
         d = draw_sticks(rng)
         check("draw length", len(d) == 4)
         check("unique sticks within pool", d.count(RED) <= 2 and d.count(GREEN) <= 2 and d.count(JOKER) <= 1)
-        # exactly one pool stick is left out
         left = STICK_POOL[:]
         for s in d:
             left.remove(s)
@@ -220,6 +193,7 @@ def test_pool_and_draw():
 
 def test_team_formation():
     count_by_shape = {"2R2G": 0, "2R1GJ": 0, "1R2GJ": 0}
+    joker_draws = 0
     for perm in set(itertools.permutations(STICK_POOL, 4)):
         sticks = list(perm)
         red = red_team_indices(sticks)
@@ -231,284 +205,139 @@ def test_team_formation():
         joker = [i for i in range(4) if sticks[i] == JOKER]
         if (r_cnt, g_cnt, j_cnt) == (2, 2, 0):
             count_by_shape["2R2G"] += 1
-            check("2R2G: reds vs greens", red == reds and green == greens)
+            check("2R2G: reds vs greens, no joker", red == reds and green == greens and joker_index_of(sticks) == -1)
         elif (r_cnt, g_cnt, j_cnt) == (2, 1, 1):
             count_by_shape["2R1GJ"] += 1
+            joker_draws += 1
             check("2R1GJ: reds vs green+joker", red == reds and green == sorted(greens + joker))
+            check("joker joins the single green (green team)", has_joker(green, sticks) and not has_joker(red, sticks))
         elif (r_cnt, g_cnt, j_cnt) == (1, 2, 1):
             count_by_shape["1R2GJ"] += 1
+            joker_draws += 1
             check("1R2GJ: red+joker vs greens", red == sorted(reds + joker) and green == greens)
+            check("joker joins the single red (red team)", has_joker(red, sticks) and not has_joker(green, sticks))
         else:
             check("unexpected shape", False, str(sticks))
+        check("joker index agrees with team lists", (joker_index_of(sticks) in red or joker_index_of(sticks) in green) if j_cnt else joker_index_of(sticks) == -1)
     check("all 30 unique ordered sequences covered", sum(count_by_shape.values()) == 30, str(count_by_shape))
-    # Multiply back by the labelled realizations (2 reds, 2 greens are distinguishable sticks): 24 / 48 / 48 of 120
-    weighted = {"2R2G": count_by_shape["2R2G"] * 4, "2R1GJ": count_by_shape["2R1GJ"] * 4, "1R2GJ": count_by_shape["1R2GJ"] * 4}
-    check("shape counts 24/48/48 of 120", count_by_shape == {"2R2G": 6, "2R1GJ": 12, "1R2GJ": 12} and weighted == {"2R2G": 24, "2R1GJ": 48, "1R2GJ": 48}, str(weighted))
-    # Explicit examples from the rule sheet
-    check("example 2R2G", red_team_indices([RED, GREEN, RED, GREEN]) == [0, 2])
+    weighted = {k: v * 4 for k, v in count_by_shape.items()}
+    check("shape counts 6/12/12 of 30 (24/48/48 of 120 labelled)", count_by_shape == {"2R2G": 6, "2R1GJ": 12, "1R2GJ": 12} and weighted == {"2R2G": 24, "2R1GJ": 48, "1R2GJ": 48}, str(weighted))
+    check("joker appears in 80% of labelled draws", joker_draws == 24)
+    # Explicit examples from the brief
+    check("example 2R2G", red_team_indices([RED, GREEN, RED, GREEN]) == [0, 2] and green_team_indices([RED, GREEN, RED, GREEN]) == [1, 3])
     check("example 2R1GJ", red_team_indices([GREEN, RED, RED, JOKER]) == [1, 2] and green_team_indices([GREEN, RED, RED, JOKER]) == [0, 3])
     check("example 1R2GJ", red_team_indices([GREEN, JOKER, GREEN, RED]) == [1, 3] and green_team_indices([GREEN, JOKER, GREEN, RED]) == [0, 2])
     print(f"  team formation: exhaustive over {sum(count_by_shape.values())} unique ordered draws = 120 labelled draws ({weighted})")
 
 
-def test_joker_scoring():
-    # 1R 1J 2G: player 2 has the Joker → red = {0, 2}, green = {1, 3}
-    sticks = [RED, GREEN, JOKER, GREEN]
-    hole = _hole(scores=[0, 0, 4, 0], sticks=sticks)
-    r_plus = evaluate_hole(hole, 1)
-    r_par = evaluate_hole(hole, 0)
-    r_minus = evaluate_hole(hole, -1)
-    check("joker +1: green wins (red 0+1 vs green 0)", r_plus["red_total"] == 1 and r_plus["green_total"] == 0 and r_plus["winner"] == 2, str(r_plus))
-    check("joker 0 ties the hole", r_par["red_total"] == 0 and r_par["green_total"] == 0 and r_par["winner"] == 0, str(r_par))
-    check("joker -1: red wins (red 0-1 vs green 0)", r_minus["red_total"] == -1 and r_minus["green_total"] == 0 and r_minus["winner"] == 1, str(r_minus))
-    check("joker actual score (4) is ignored", r_plus["red_total"] == 1)
-    check("joker actual score is replaced", applied_score(sticks, 2, 4, 1) == 1)
-    check("non-joker score is kept", applied_score(sticks, 3, -2, 1) == -2)
-    # 2R 1G 1J: Joker joins the single Green → green team
-    sticks2 = [RED, JOKER, GREEN, RED]
-    check("joker joins single-stick team", red_team_indices(sticks2) == [0, 3] and green_team_indices(sticks2) == [1, 2])
-    hole2 = _hole(scores=[-1, 3, 2, 0], sticks=sticks2)
-    res2 = evaluate_hole(hole2, 1)
-    check("2R1GJ totals", res2["red_total"] == -1 and res2["green_total"] == 2 + 1 and res2["winner"] == 1, str(res2))
-    print("  joker scoring: replacement score (+1 / 0 / -1) verified, incl. outcome flips")
+def test_joker_score_and_readout():
+    # Label mapping for every chip / pill
+    check("label res mapping", [joker_score_label_res(s) for s in JOKER_SCORE_OPTIONS] == ["joker_birdie", "joker_par", "joker_bogey", "joker_double"])
+    check("KO labels", [JOKER_LABELS_KO[joker_score_label_res(s)] for s in JOKER_SCORE_OPTIONS] == ["버디 -1", "파 0", "보기 +1", "더블 +2"])
+    check("EN labels", [JOKER_LABELS_EN[joker_score_label_res(s)] for s in JOKER_SCORE_OPTIONS] == ["Birdie -1", "Par 0", "Bogey +1", "Double +2"])
+    check("scoreNum(-1)", score_num(-1) == "-1")
+    check("scoreNum(0)", score_num(0) == "0")
+    check("scoreNum(+1)", score_num(1) == "+1")
+    check("scoreNum(+2)", score_num(2) == "+2")
+
+    # Brief example: 🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (+1)
+    names = ["민수", "철수", "영희", "호성"]
+    sticks = [RED, RED, GREEN, JOKER]
+    check("brief example readout", pairing_text(sticks, names, 1) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (+1)", pairing_text(sticks, names, 1))
+    # Changing the Joker score after the draw updates the readout suffix immediately
+    check("joker +2 updates readout", pairing_text(sticks, names, 2) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (+2)")
+    check("joker 0 updates readout", pairing_text(sticks, names, 0) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (0)")
+    check("joker -1 updates readout", pairing_text(sticks, names, -1) == "🔴 민수 · 철수   VS   🟢 영희 · ⚫ 호성 (-1)")
+    # Joker on the red side (1R 2G 1J)
+    check("joker on red side readout", pairing_text([JOKER, GREEN, GREEN, RED], names, 1) == "🔴 ⚫ 민수 · 호성 (+1)   VS   🟢 철수 · 영희", pairing_text([JOKER, GREEN, GREEN, RED], names, 1))
+    # 2R 2G: no joker suffix anywhere
+    check("no joker readout has no suffix", pairing_text([RED, GREEN, RED, GREEN], names, 1) == "🔴 민수 · 영희   VS   🟢 철수 · 호성")
+    # Joker score changes never alter the team split
+    for s in JOKER_SCORE_OPTIONS:
+        check("split independent of joker score", red_team_indices(sticks) == [0, 1] and green_team_indices(sticks) == [2, 3])
+    print("  joker score: 4 chips (버디 -1 / 파 0 / 보기 +1 / 더블 +2), readout (+N) updates on change")
 
 
-def test_multiplier_carryover():
-    s = _settings(joker=1)
-    # H1 tie, H2 tie, H3 decided, H4 tie, H5 drawn but still in progress
-    holes = [
-        _hole(scores=[0, 0, 0, 0], sticks=[RED, GREEN, RED, GREEN], completed=True),   # H1 0-0 tie
-        _hole(scores=[1, 0, 0, 1], sticks=[RED, RED, GREEN, GREEN], completed=True),   # H2 1-1 tie
-        _hole(scores=[0, 0, 0, 1], sticks=[RED, RED, GREEN, GREEN], completed=True),   # H3 red 0 vs green 1 → red
-        _hole(scores=[0, 0, 0, 0], sticks=[RED, RED, GREEN, GREEN], completed=True),   # H4 0-0 tie
-        _hole(scores=[0, 0, 0, 1], sticks=[RED, RED, GREEN, GREEN], completed=False),  # H5 in progress
-    ]
-    mults = hole_multipliers(_game(holes)["holes"], s["jokerScore"])[:5]
-    check("배판 multipliers 1,2,4,1,2", mults == [1, 2, 4, 1, 2], str(mults))
-    # Editing H2 into a decided hole recalculates everything downstream: H3 ×1, H4 ×1, H5 ×2
-    holes2 = [dict(h) for h in holes]
-    holes2[1] = _hole(scores=[0, 0, 0, 1], sticks=[RED, RED, GREEN, GREEN], completed=True)  # red wins
-    mults2 = hole_multipliers(_game(holes2)["holes"], s["jokerScore"])[:5]
-    check("editing H2 recalculates downstream", mults2 == [1, 2, 1, 1, 2], str(mults2))
-    # An in-progress tied hole does not double the next hole until "Next Hole" (completed)
-    in_progress = _hole(scores=[0, 0, 0, 0], sticks=[RED, RED, GREEN, GREEN], completed=False)
-    decided = _hole(scores=[0, 0, 0, 1], sticks=[RED, RED, GREEN, GREEN], completed=True)
-    mults3 = hole_multipliers(_game([in_progress, decided])["holes"], s["jokerScore"])[:2]
-    check("in-progress tie does not carry until completed", mults3 == [1, 1], str(mults3))
-    completed_tie = dict(in_progress, completed=True)
-    mults4 = hole_multipliers(_game([completed_tie, dict(decided, scores=[0, 0, 0, 0])])["holes"], s["jokerScore"])[:3]
-    check("completed ties double consecutively", mults4 == [1, 2, 4], str(mults4))
-    # No payout on tied holes
-    g = _game([holes[0], holes[1]])
-    check("tied holes pay nothing", compute_balances(g, s) == [0, 0, 0, 0])
-    # Payout scales with the carryover multiplier: H3 is ×4 → red wins 40 each
-    b = compute_balances(_game(holes[:3]), s)
-    check("×4 payout on H3", b == [40, 40, -40, -40], str(b))
-    print("  배판 carryover: ×1→×2→×4→×1 sequence, cascade on edit, no payout on ties")
-
-
-def test_full_scenario():
-    """Hand-computed 7-hole scenario with Joker, 배판, OECD boundary, penalty and bonus."""
-    s = _settings(stake=10, buy_in=30, joker=1, penalty=5)
-    h1 = _hole(scores=[0, 1, 1, 1], sticks=[RED, RED, GREEN, GREEN], completed=True)     # red 1 vs green 2 → red +10
-    h2 = _hole(scores=[0, 0, 4, 0], sticks=[RED, GREEN, JOKER, RED], completed=True)     # joker p2 → red 0, green 1 → red +10
-    h3 = _hole(scores=[1, 1, 0, 4], sticks=[RED, GREEN, GREEN, JOKER], completed=True)   # joker p3 → red 2, green 1 → green +10
-    h4 = _hole(scores=[0, 0, 0, 0], sticks=[RED, GREEN, RED, GREEN], completed=True)     # tie → 배판
-    h5 = _hole(scores=[0, 1, 1, 0], sticks=[RED, RED, GREEN, GREEN], completed=True)     # ×2, 1-1 tie → 배판 ×4
-    h6 = _hole(scores=[0, 0, 0, 1], sticks=[GREEN, RED, RED, GREEN], completed=True)     # ×4, red 0 vs green 1 → red +40 each
-    holes = [h1, h2, h3, h4, h5, h6]
-    g = _game(holes)
-    mults = hole_multipliers(g["holes"], s["jokerScore"])[:7]
-    check("scenario multipliers", mults == [1, 1, 1, 1, 2, 4, 1], str(mults))
-
-    b = compute_balances(_game(holes[:1]), s)
-    check("after hole 1", b == [10, 10, -10, -10], str(b))
-    b = compute_balances(_game(holes[:2]), s)
-    check("after hole 2", b == [20, 0, -20, 0], str(b))
-    b = compute_balances(_game(holes[:3]), s)
-    check("after hole 3", b == [10, 10, -10, -10], str(b))
-    b = compute_balances(_game(holes[:4]), s)
-    check("after hole 4 (tie)", b == [10, 10, -10, -10], str(b))
-    b = compute_balances(_game(holes[:5]), s)
-    check("after hole 5 (×2 tie)", b == [10, 10, -10, -10], str(b))
-    b = compute_balances(_game(holes[:6]), s)
-    check("after hole 6 (×4 red win)", b == [-30, 50, 30, -50], str(b))
-
-    # OECD: buy-in 30 → P1 (50) and P2 (30, exact boundary) qualify; P0 (-30) and P3 (-50) do not
-    oecd = [is_oecd_qualified(x, s) for x in b]
-    check("OECD flags (boundary 30 >= 30)", oecd == [False, True, True, False], str(oecd))
-    check("OECD off disables badge", not is_oecd_qualified(50, _settings(buy_in=30, oecd_on=False)))
-
-    # Hole 7: P1 (OECD) pays a 5 hazard penalty → split among non-OECD P0, P3 → +3 / +2
-    ev_pen = make_penalty_event(1, "HAZARD", 5, b, s["buyIn"])
-    check("penalty recipients are non-OECD P0,P3", ev_pen["deltas"] == [3, -5, 0, 2], str(ev_pen["deltas"]))
-    check("penalty zero-sum", sum(ev_pen["deltas"]) == 0)
-    h7 = _hole(scores=[0, 0, 1, 1], sticks=[RED, RED, GREEN, GREEN], events=[ev_pen], completed=True)
-    b7 = compute_balances(_game(holes + [h7]), s)
-    check("after hole 7 (penalty + red win)", b7 == [-17, 55, 20, -58], str(b7))
-    check("P2 lost OECD after dropping to 20", [is_oecd_qualified(x, s) for x in b7] == [False, True, False, False])
-
-    # 딩동댕 bonus: P3 taps nearest → receives +5, other 3 pay 2/2/1
-    ev_bon = make_bonus_event(3, "NEAREST", 5)
-    check("bonus deltas", ev_bon["deltas"] == [-2, -2, -1, 5], str(ev_bon["deltas"]))
-    h7 = dict(h7, events=[ev_pen, ev_bon])
-    b8 = compute_balances(_game(holes + [h7]), s)
-    check("after bonus", b8 == [-19, 53, 19, -53], str(b8))
-
-    tr = settlement_transfers(b8)
-    check("settlement transfers", tr == [(3, 1, 53), (0, 2, 19)], str(tr))
-    _assert_transfers_settle(b8, tr)
-
-    # Settlement share text numbers (formatting mirror)
-    check("format +$30", format_money(30, "$", True) == "+$30")
-    check("format -$20", format_money(-20, "$", True) == "-$20")
-    check("format ₩100,000", format_money(100000, "₩") == "₩100,000")
-    check("format +₩30,000", format_money(30000, "₩", True) == "+₩30,000")
-    check("format $0", format_money(0, "$", True) == "$0")
-    print("  full scenario: balances [-19, 53, 19, -53], OECD boundary, penalty/bonus, transfers (3→1 53, 0→2 19)")
-
-
-def _assert_transfers_settle(balances, transfers):
-    settled = list(balances)
-    for frm, to, amount in transfers:
-        check("transfer amount positive", amount > 0)
-        check("payer is in debt", settled[frm] < 0, str(settled))
-        check("receiver is in credit", settled[to] > 0, str(settled))
-        settled[frm] += amount
-        settled[to] -= amount
-    check("transfers settle every balance", settled == [0, 0, 0, 0], str(settled))
-    check("at most 3 transfers for 4 players", len(transfers) <= 3, str(transfers))
-
-
-def test_split_and_penalty_rules():
-    check("split 5 by 3", split_amount(5, 3) == [2, 2, 1])
-    check("split 10 by 3", split_amount(10, 3) == [4, 3, 3])
-    check("split 5000 by 3", split_amount(5000, 3) == [1667, 1667, 1666])
-    check("split 5000 by 2", split_amount(5000, 2) == [2500, 2500])
-    check("split 10000 by 1", split_amount(10000, 1) == [10000])
-
-    buy_in = 100000
-    # Only one non-OECD other (P3) → takes the whole 5000
-    b = [60000, 120000, 110000, -290000]
-    ev = make_penalty_event(0, "OB", 5000, b, buy_in)
-    check("single non-OECD recipient takes all", ev["deltas"] == [-5000, 0, 0, 5000], str(ev["deltas"]))
-    # Two non-OECD others (P2, P3) → 2500 / 2500
-    b_tw = [60000, 120000, -50000, -132000]
-    ev_tw = make_penalty_event(0, "BUNKER", 5000, b_tw, buy_in)
-    check("two non-OECD recipients split 2500/2500", ev_tw["deltas"] == [-5000, 0, 2500, 2500], str(ev_tw["deltas"]))
-    # All other 3 are OECD → split among all 3 others: 1667 / 1667 / 1666
-    b2 = [150000, 120000, 110000, 100000]
-    ev2 = make_penalty_event(0, "OB", 5000, b2, buy_in)
-    check("all-OECD others get 1667/1667/1666", ev2["deltas"] == [-5000, 1667, 1667, 1666], str(ev2["deltas"]))
-    check("penalty always zero-sum", sum(ev2["deltas"]) == 0)
-    # USD $5 by 3 payers
-    ev4 = make_bonus_event(1, "HOLE_IN_ONE", 5)
-    check("$5 bonus payers 2/2/1", ev4["deltas"] == [-2, 5, -2, -1], str(ev4["deltas"]))
-    ev5 = make_bonus_event(2, "FIRST_GREEN", 10)
-    check("$10 bonus to P2", ev5["deltas"] == [-4, -3, 10, -3], str(ev5["deltas"]))
-    for ev in (ev4, ev5):
-        check("bonus zero-sum", sum(ev["deltas"]) == 0)
-    print("  penalty/bonus split: non-OECD targeting, all-OECD fallback, remainder distribution, zero-sum")
-
-
-def test_transfers_random():
-    rng = random.Random(7)
-    for _ in range(5000):
-        raw = [rng.randint(-40, 40) * 10 for _ in range(3)]
-        raw.append(-sum(raw))
-        if abs(raw[3]) > 1000:
+def test_code_roundtrip():
+    seen = set()
+    for perm in itertools.permutations(STICK_POOL, 4):
+        sticks = list(perm)
+        code = sticks_to_code(sticks)
+        seen.add(code)
+        check("roundtrip", sticks_from_code(code) == sticks)
+    check("30 unique codes", len(seen) == 30, str(len(seen)))
+    check("code is 4 letters", all(len(c) == 4 for c in seen))
+    for bad in ["", "RG", "RRRG", "GGGG", "RRJJ", "JJJJ", "RXGG", "rrgg", "RGGR ", None]:
+        if bad is None:
             continue
-        tr = settlement_transfers(raw)
-        _assert_transfers_settle(raw, tr)
-    check("zero balances need no transfers", settlement_transfers([0, 0, 0, 0]) == [])
-    check("single creditor", settlement_transfers([30, -10, -15, -5]) == [(2, 0, 15), (1, 0, 10), (3, 0, 5)])
-    print("  transfers: 5000 random zero-sum balances all settle in <= 3 transfers")
+        check(f"invalid code rejected: {bad!r}", sticks_from_code(bad) is None)
+    check("RRGG (no joker) is a valid draw", sticks_from_code("RRGG") == [RED, RED, GREEN, GREEN])
+    print("  sticks code: 30 valid codes round-trip; malformed/out-of-pool codes rejected")
 
 
-def test_random_games():
-    rng = random.Random(99)
-    games = 400
-    total_events = 0
-    for _ in range(games):
-        cur = rng.choice(["USD", "KRW"])
-        if cur == "USD":
-            s = _settings(stake=rng.choice([1, 5, 10, 20]), buy_in=rng.choice([10, 30, 100]),
-                          joker=rng.choice([-1, 0, 1]), penalty=rng.randint(1, 10), oecd_on=True)
-        else:
-            s = _settings(stake=rng.choice([1000, 5000, 10000]), buy_in=rng.choice([10000, 100000]),
-                          joker=rng.choice([-1, 0, 1]), penalty=rng.choice([1000, 5000]), oecd_on=True)
-        hole_count = rng.randint(1, 18)
-        holes = []
-        for i in range(hole_count):
-            sticks = draw_sticks(rng)
-            scores = [rng.randint(-2, 4) for _ in range(4)]
-            completed = True
-            h = _hole(scores=scores, sticks=sticks, completed=completed)
-            holes.append(h)
-            # Occasionally add events when OECD-qualified (mimics app chip gating)
-            bal = compute_balances(_game(holes), s)
-            for _ in range(rng.randint(0, 2)):
-                p = rng.randint(0, 3)
-                if is_oecd_qualified(bal[p], s) and rng.random() < 0.6:
-                    kind = rng.choice(["OB", "BUNKER", "TRIPLE_PLUS", "THREE_PUTT", "HAZARD", "DOUBLE_PLUS", "TREE", "CART_PATH"])
-                    ev = make_penalty_event(p, kind, s["penaltyAmount"], bal, s["buyIn"])
-                    h["events"].append(ev)
-                    total_events += 1
-                    bal = compute_balances(_game(holes), s)
-                    check("penalty from OECD player stays zero-sum", sum(bal) == 0)
-                elif rng.random() < 0.4:
-                    kind = rng.choice(["FIRST_GREEN", "NEAREST", "HOLE_IN_ONE"])
-                    ev = make_bonus_event(p, kind, s["penaltyAmount"])
-                    h["events"].append(ev)
-                    total_events += 1
-                    bal = compute_balances(_game(holes), s)
-                    check("bonus stays zero-sum", sum(bal) == 0)
-            # Verify payout structure per hole
-            res = evaluate_hole(h, s["jokerScore"])
-            check("teams 2v2 in random game", len(res["red_team"]) == 2 and len(res["green_team"]) == 2)
-            if res["winner"] != 0:
-                check("winner has lower total", (res["red_total"] < res["green_total"]) if res["winner"] == 1 else (res["green_total"] < res["red_total"]))
+def test_history():
+    h = []
+    for i in range(15):
+        rec = {"sticks": [RED, RED, GREEN, JOKER] if i % 2 else [GREEN, RED, GREEN, RED],
+               "names": ["민수", "철수", "영희", "호성"], "jokerScore": JOKER_SCORE_OPTIONS[i % 4], "timeMillis": 1000 + i}
+        h = add_history(h, rec)
+    check("history capped at 10", len(h) == 10, str(len(h)))
+    check("newest first", [r["timeMillis"] for r in h] == [1014, 1013, 1012, 1011, 1010, 1009, 1008, 1007, 1006, 1005])
+    check("history max constant", HISTORY_MAX == 10)
 
-        g = _game(holes)
-        bal = compute_balances(g, s)
-        check("game balances zero-sum", sum(bal) == 0, str(bal))
-        mults = hole_multipliers(g["holes"], s["jokerScore"])
-        # Independent re-derivation of balances for the whole game
-        expect = [0, 0, 0, 0]
-        run = 1
-        for i, h in enumerate(g["holes"]):
-            check("multiplier matches independent run", mults[i] == run)
-            res = evaluate_hole(h, s["jokerScore"])
-            if h.get("completed"):
-                if res["winner"] == 0:
-                    run = min(run * 2, MAX_MULTIPLIER)
-                else:
-                    amt = s["stake"] * mults[i]
-                    for p in res["red_team"]:
-                        expect[p] += amt if res["winner"] == 1 else -amt
-                    for p in res["green_team"]:
-                        expect[p] += amt if res["winner"] == 2 else -amt
-                    run = 1
-            for ev in h["events"]:
-                for p in range(4):
-                    expect[p] += ev["deltas"][p]
-        check("balances match independent recomputation", expect == bal, f"{expect} vs {bal}")
-        tr = settlement_transfers(bal)
-        _assert_transfers_settle(bal, tr)
-        # OECD flags: qualified implies oecdOn and balance >= buyIn
-        for p in range(4):
-            q = is_oecd_qualified(bal[p], s)
-            check("OECD flag matches rule", q == (s["oecdOn"] and bal[p] >= s["buyIn"]))
-            if q:
-                check("OECD player really recovered buy-in", bal[p] >= s["buyIn"])
-    check("random games exercised events", total_events > 200, str(total_events))
-    print(f"  random games: {games} full/partial 18-hole games, {total_events} penalty/bonus events, all invariants hold")
+    # JSON round trip (same schema as historyToJson/historyFromJson)
+    text = history_to_json(h)
+    back = history_from_json(text)
+    check("json roundtrip length", len(back) == 10)
+    check("json roundtrip equal", back == h, str(back[:1]))
+    check("json keeps joker score per record", [r["jokerScore"] for r in back] == [r["jokerScore"] for r in h])
+    check("json uses sticks/names/joker/t keys", set(json.loads(text)[0].keys()) == {"sticks", "names", "joker", "t"})
+    check("empty json → empty", history_from_json("") == [])
+    check("garbage json → empty", history_from_json("not json") == [])
+    # Invalid entries skipped
+    mixed = json.dumps([
+        {"sticks": "RRGJ", "names": ["a", "b", "c", "d"], "joker": 1, "t": 5},
+        {"sticks": "RRRR", "names": ["a", "b", "c", "d"], "joker": 1, "t": 6},
+        {"sticks": "GGGR", "names": ["a", "b", "c", "d"], "joker": 1, "t": 7},
+    ])
+    got = history_from_json(mixed)
+    check("invalid history entries skipped", len(got) == 1 and got[0]["timeMillis"] == 5, str(got))
+    # More than 10 in JSON is clipped to 10
+    big = json.dumps([{"sticks": "RRGG", "names": ["a", "b", "c", "d"], "joker": 1, "t": i} for i in range(20)])
+    check("json clipped at 10", len(history_from_json(big)) == 10)
+    print("  history: newest-first list capped at 10, JSON round-trip, invalid entries skipped")
+
+
+def test_settings_json():
+    text = settings_to_json(["민수", "", "영희", ""], 2, "EN")
+    got = settings_from_json(text)
+    check("settings roundtrip", got == {"names": ["민수", "", "영희", ""], "jokerScore": 2, "lang": "EN"}, str(got))
+    check("default settings json", settings_from_json(settings_to_json(["", "", "", ""], 1, "KO")) == {"names": ["", "", "", ""], "jokerScore": 1, "lang": "KO"})
+
+    # v1.0.0 "settings_v1" JSON has the same names/jokerScore/lang fields plus round stuff → still loads (migration)
+    legacy = json.dumps({
+        "names": ["A", "B", "C", "D"], "currency": "USD", "buyIn": 100, "stake": 10, "penaltyAmount": 5,
+        "jokerScore": -1, "oecdOn": True, "presetSamsam": True, "presetIsang": False,
+        "presetNado": False, "presetDingdong": False, "lang": "KO",
+    })
+    mig = settings_from_json(legacy)
+    check("legacy v1.0.0 settings migrate names/lang/joker", mig == {"names": ["A", "B", "C", "D"], "jokerScore": -1, "lang": "KO"}, str(mig))
+
+    # Joker score coercion to -1..2 (e.g. a hand-edited or corrupted value)
+    check("jokerScore 99 → 2", settings_from_json(json.dumps({"names": ["", "", "", ""], "jokerScore": 99, "lang": "KO"}))["jokerScore"] == 2)
+    check("jokerScore -5 → -1", settings_from_json(json.dumps({"names": ["", "", "", ""], "jokerScore": -5, "lang": "KO"}))["jokerScore"] == -1)
+    check("missing jokerScore → default 1", settings_from_json(json.dumps({"names": [], "lang": "EN"}))["jokerScore"] == 1)
+    check("unknown lang → KO", settings_from_json(json.dumps({"names": [], "lang": "XX"}))["lang"] == "KO")
+    check("names padded to 4", settings_from_json(json.dumps({"names": ["only"], "lang": "KO"}))["names"] == ["only", "", "", ""])
+    check("name clipped to 12 chars", settings_from_json(json.dumps({"names": ["1234567890123456"], "lang": "KO"}))["names"][0] == "123456789012")
+    check("garbage settings → None (caller falls back to defaults)", settings_from_json("not json") is None)
+    print("  settings: JSON round-trip, v1.0.0 settings_v1 migration, jokerScore coerced to -1..2")
 
 
 def main():
-    print("골프 뽑기 (Golf Bbopgi) logic verification")
-    for fn in [test_pool_and_draw, test_team_formation, test_joker_scoring, test_multiplier_carryover,
-               test_full_scenario, test_split_and_penalty_rules, test_transfers_random, test_random_games]:
+    print("골프 뽑기 (Golf Bbopgi) v1.0.1 logic verification")
+    for fn in [test_pool_and_draw, test_team_formation, test_joker_score_and_readout,
+               test_code_roundtrip, test_history, test_settings_json]:
         print(f"- {fn.__name__}")
         fn()
     print(f"\nALL TESTS PASSED ({PASS} assertions)")
