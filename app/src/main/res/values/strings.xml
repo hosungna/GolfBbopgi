@@ -25,6 +25,10 @@
     <string name="joker_par">Par 0</string>
     <string name="joker_bogey">Bogey +1</string>
     <string name="joker_double">Double +2</string>
+    <string name="joker_triple">Triple +3</string>
+    <string name="joker_quad">Quad +4</string>
+    <string name="joker_double_par">Double Par +5</string>
+    <string name="joker_double_par_short">Max +5</string>
 
     <!-- Draw -->
     <string name="draw_prompt">Tap Draw to pick teams</string>
