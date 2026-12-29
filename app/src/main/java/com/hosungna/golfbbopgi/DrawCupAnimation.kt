@@ -45,15 +45,16 @@ import kotlin.math.min
 import kotlin.math.sin
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Golf Bbopgi v1.0.4 — draw-stick cup (뽑기 통) animation.
+// Golf Bbopgi v1.0.5 — draw-stick cup (뽑기 통) animation.
 //
 // A Masters Emerald & Gold cup drawn entirely with Compose Canvas + Animatable:
 // zero image assets, zero animation libraries, zero extra dependencies. Shown
-// while a draw runs (~0.8s), then hands off to the 4 player cards.
+// while a draw runs (~0.65s), then hands off to the 5 mystery sticks that each
+// player taps to pick their own stick (v1.0.5).
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Total length of the cup shake/spin animation (ms). */
-const val DRAW_CUP_DURATION_MS = 800
+const val DRAW_CUP_DURATION_MS = 650
 
 /** Light haptic ticks fired while the cup shakes. */
 private const val CUP_TICK_COUNT = 7
@@ -149,8 +150,8 @@ fun DrawCup(
 }
 
 /**
- * Emerald & gold stage that replaces the 2×2 player grid while a draw runs.
- * Plays one ~0.8s wobble/jitter/stick-pop animation for every [drawToken], then
+ * Emerald & gold stage that replaces the stage while the cup shakes.
+ * Plays one ~0.65s wobble/jitter/stick-pop animation for every [drawToken], then
  * calls [onAnimationEnd] exactly once (also fired immediately when the system
  * animator scale is 0, so the draw never waits on a suppressed animation).
  */

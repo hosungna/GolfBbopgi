@@ -5,12 +5,13 @@ import org.json.JSONObject
 import kotlin.random.Random
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 골프 뽑기 (Golf Bbopgi) v1.0.4 — pure one-screen color-draw logic.
+// 골프 뽑기 (Golf Bbopgi) v1.0.5 — pure one-screen color-draw logic.
 // No Android UI dependencies here so the rules stay transparent and mirror the
 // Python test script in tools/.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const val PLAYER_COUNT = 4
+const val STICK_COUNT = 5 // the whole pool is dealt as 5 mystery sticks (4 picked + 1 leftover)
 const val HISTORY_MAX = 10
 const val MIN_JOKER_SCORE = -1
 const val MAX_JOKER_SCORE = 5 // 양파 +5 (Double Par +5)
@@ -47,6 +48,115 @@ fun drawSticks(random: Random = Random.Default): List<Stick> {
     val pool = StickPool.toMutableList()
     pool.shuffle(random)
     return pool.take(PLAYER_COUNT)
+}
+
+// ── Interactive "pick your own stick" (v1.0.5) ──────────────────────────────
+
+/** The 5-stick deck in slot order (slots 0..4), shuffled from the exact pool [R, R, G, G, J]. */
+fun shuffledDeck(random: Random = Random.Default): List<Stick> =
+    StickPool.toMutableList().also { it.shuffle(random) }
+
+/** True when [deck] is exactly the 5-stick pool in some order (2 Red, 2 Green, 1 Joker). */
+fun isValidDeck(deck: List<Stick>): Boolean =
+    deck.size == STICK_COUNT &&
+        deck.count { it == Stick.RED } == 2 &&
+        deck.count { it == Stick.GREEN } == 2 &&
+        deck.count { it == Stick.JOKER } == 1
+
+/**
+ * One interactive draw in progress: the 5 shuffled mystery sticks in slot order plus the
+ * slot each player tapped so far — `picks[p]` is the slot player p took (players 0..3 pick
+ * in turn). Nobody can take a slot twice and the last free slot is the leftover stick.
+ */
+data class PickSession(
+    val deck: List<Stick>,
+    val picks: List<Int> = emptyList()
+) {
+    /** The player whose turn it is (0..3), or [PLAYER_COUNT] once everyone has picked. */
+    val turn: Int get() = picks.size
+
+    val isComplete: Boolean get() = picks.size >= PLAYER_COUNT
+
+    /** Slots that are still face-down and pickable, in slot order. */
+    val remainingSlots: List<Int> get() = deck.indices.filter { it !in picks }
+
+    /** The single stick nobody picked — only once all 4 players have picked. */
+    val leftover: Stick? get() = if (isComplete) remainingSlots.singleOrNull()?.let { deck[it] } else null
+
+    fun isTaken(slot: Int): Boolean = slot in picks
+
+    /** The slot player [player] picked, or null if that player has not picked yet. */
+    fun slotOf(player: Int): Int? = picks.getOrNull(player)
+
+    /** The stick player [player] picked, or null if that player has not picked yet. */
+    fun stickOf(player: Int): Stick? = picks.getOrNull(player)?.let { deck.getOrNull(it) }
+}
+
+/**
+ * Applies one player's tap on [slot]. Returns the same session untouched when the pick is
+ * invalid (slot out of range, already taken, or the draw is already complete).
+ */
+fun pickSlot(session: PickSession, slot: Int): PickSession =
+    if (session.isComplete || slot !in session.deck.indices || session.isTaken(slot)) session
+    else session.copy(picks = session.picks + slot)
+
+/**
+ * Auto-pick ("나머지 자동 뽑기" / Quick Draw): each player still waiting takes the lowest
+ * free slot in turn order. The last free slot stays as the leftover stick.
+ */
+fun autoPickRemaining(session: PickSession): PickSession {
+    var s = session
+    while (!s.isComplete) {
+        val slot = s.remainingSlots.firstOrNull() ?: break
+        s = pickSlot(s, slot)
+    }
+    return s
+}
+
+/** The 4 sticks per player (0..3) once everyone has picked; null while picking is still in progress. */
+fun sticksFromSession(session: PickSession): List<Stick>? =
+    if (!session.isComplete) null else session.picks.map { session.deck[it] }
+
+/** The single stick left out of a 4-stick draw, derived from the pool minus [sticks] (null if invalid). */
+fun leftoverForSticks(sticks: List<Stick>): Stick? {
+    val left = StickPool.toMutableList()
+    for (s in sticks) {
+        if (!left.remove(s)) return null
+    }
+    return left.singleOrNull()
+}
+
+/** Compact persistence code for an in-progress session: "RGGRJ" or "RGGRJ:2,0,4" (deck + picked slots). */
+fun sessionToCode(session: PickSession): String {
+    val deckCode = sticksToCode(session.deck)
+    return if (session.picks.isEmpty()) deckCode else deckCode + ":" + session.picks.joinToString(",")
+}
+
+/** Parses [sessionToCode]'s output back; returns null for anything that is not a valid deck + picks. */
+fun sessionFromCode(code: String): PickSession? {
+    if (code.isEmpty()) return null
+    val parts = code.split(":", limit = 2)
+    val deckStr = parts[0]
+    if (deckStr.length != STICK_COUNT) return null
+    val deck = mutableListOf<Stick>()
+    for (ch in deckStr) {
+        deck += when (ch) {
+            'R' -> Stick.RED
+            'G' -> Stick.GREEN
+            'J' -> Stick.JOKER
+            else -> return null
+        }
+    }
+    if (!isValidDeck(deck)) return null
+    val picks = mutableListOf<Int>()
+    if (parts.size == 2 && parts[1].isNotEmpty()) {
+        for (part in parts[1].split(",")) {
+            val slot = part.toIntOrNull() ?: return null
+            if (slot !in deck.indices || slot in picks || picks.size >= PLAYER_COUNT) return null
+            picks += slot
+        }
+    }
+    return PickSession(deck, picks)
 }
 
 // ── Team pairing ─────────────────────────────────────────────────────────────

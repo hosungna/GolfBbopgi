@@ -76,12 +76,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -106,6 +109,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.random.Random
+import kotlinx.coroutines.delay
 
 private const val PREFS_NAME = "golfbbopgi_prefs"
 private const val KEY_SETTINGS = "settings_v2"
@@ -130,6 +134,13 @@ private val StageHeight = 173.dp
 private val RedStick = Color(0xFFC63D2F)
 private val GreenStick = Color(0xFF1E8449)
 private val JokerDark = Color(0xFF1C1C1C)
+
+// Mystery stick (face-down) wood + stage colors
+private val WoodLight = Color(0xFFE3B373)
+private val WoodMid = Color(0xFFA46E3B)
+private val WoodDark = Color(0xFF5B3A1D)
+private val EmeraldDeep = Color(0xFF052A1A)
+private val HighlightBg = Color(0xFFFFF8E6)
 
 /** Host (Activity) context, kept outside the in-app localized context override. */
 val LocalHostContext = staticCompositionLocalOf<Context> { error("Host context not provided") }
@@ -170,6 +181,10 @@ fun GolfBbopgiApp() {
     var settings by remember { mutableStateOf(loadSettings(prefs)) }
     var sticks by remember { mutableStateOf(loadCurrent(prefs)) }
     var history by remember { mutableStateOf(loadHistory(prefs)) }
+    // In-progress interactive pick (5 mystery sticks + who picked which slot). Kept here so it
+    // survives rotation (rememberSaveable) and the live KO | EN switch (outside key(lang)).
+    var sessionCode by rememberSaveable { mutableStateOf("") }
+    val session = remember(sessionCode) { sessionFromCode(sessionCode) }
 
     fun saveSettings(s: AppSettings) {
         settings = s
@@ -217,8 +232,10 @@ fun GolfBbopgiApp() {
                     settings = settings,
                     sticks = sticks,
                     history = history,
+                    session = session,
                     onSettingsChange = { saveSettings(it) },
                     onSticksChange = { saveSticks(it) },
+                    onSessionChange = { s -> sessionCode = s?.let { sessionToCode(it) } ?: "" },
                     onDrawComplete = { finalSticks, names -> recordDraw(finalSticks, names) },
                     onClearHistory = { clearHistory() }
                 )
@@ -273,13 +290,21 @@ private fun loadHistory(prefs: SharedPreferences): List<DrawRecord> =
 // ONE-SCREEN DRAW
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Screen phase of one draw: idle → shaking cup → picking 5 mystery sticks → complete. */
+private enum class DrawPhase { IDLE, SHAKING, PICKING, COMPLETE }
+
+/** What the top stage shows: the shaking cup, the 5 mystery sticks, or the 2×2 player grid. */
+private enum class StageMode { CUP, PICK, GRID }
+
 @Composable
 fun DrawScreen(
     settings: AppSettings,
     sticks: List<Stick>?,
     history: List<DrawRecord>,
+    session: PickSession?,
     onSettingsChange: (AppSettings) -> Unit,
     onSticksChange: (List<Stick>?) -> Unit,
+    onSessionChange: (PickSession?) -> Unit,
     onDrawComplete: (List<Stick>, List<String>) -> Unit,
     onClearHistory: () -> Unit
 ) {
@@ -292,42 +317,93 @@ fun DrawScreen(
         settings.names.getOrNull(i)?.takeIf { it.isNotBlank() } ?: str(R.string.player_n, i + 1)
     }
 
-    var shuffling by remember { mutableStateOf(false) }
+    var shaking by remember { mutableStateOf(false) }
+    var quickAfterShake by remember { mutableStateOf(false) }
     var drawToken by remember { mutableStateOf(0) }
-    var pendingSticks by remember { mutableStateOf<List<Stick>?>(null) }
     var revealKey by remember { mutableStateOf(0) }
+    var revealingSlot by remember { mutableStateOf<Int?>(null) }
+    var revealNonce by remember { mutableStateOf(0) }
     var showHistory by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Int?>(null) }
 
-    // Lands the already-chosen draw once the cup animation settles: save it, pop the cards, reveal haptic.
-    fun finishDraw() {
-        val finalSticks = pendingSticks ?: return
-        pendingSticks = null
+    val picking = !shaking && session != null && !session.isComplete
+    val phase = when {
+        shaking -> DrawPhase.SHAKING
+        picking -> DrawPhase.PICKING
+        sticks != null -> DrawPhase.COMPLETE
+        else -> DrawPhase.IDLE
+    }
+    val stageMode = when (phase) {
+        DrawPhase.SHAKING -> StageMode.CUP
+        DrawPhase.PICKING -> StageMode.PICK
+        else -> StageMode.GRID
+    }
+
+    // The just-picked stick flashes its color for ~0.45s, then settles into a masked taken back.
+    LaunchedEffect(revealNonce) {
+        if (revealNonce > 0) {
+            delay(450)
+            revealingSlot = null
+        }
+    }
+
+    // Lands a finished session: saves the 4 picked sticks (+ history), pops the cards, reveal haptic.
+    fun completeSession(final: PickSession) {
+        val finalSticks = sticksFromSession(final) ?: return
         onDrawComplete(finalSticks, names)
         revealKey += 1
-        shuffling = false
+        shaking = false
+        quickAfterShake = false
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         vibrate(vibrator, 90L)
     }
 
-    fun startDraw() {
-        if (shuffling) return
-        val finalSticks = drawSticks(Random.Default)
+    fun startDraw(quick: Boolean) {
+        if (shaking) return
+        val fresh = PickSession(shuffledDeck(Random.Default))
+        onSessionChange(fresh)
+        revealingSlot = null
+        quickAfterShake = quick
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         vibrate(vibrator, 35L)
-        pendingSticks = finalSticks
         if (prefersReducedMotion(ctx)) {
-            // System "Remove animations" is on: skip the cup and reveal the draw at once.
-            finishDraw()
+            // System "Remove animations" is on: skip the cup shake — pick right away, or deal all.
+            if (quick) completeSession(autoPickRemaining(fresh))
         } else {
             drawToken += 1
-            shuffling = true
+            shaking = true
         }
     }
 
-    fun hideColors() {
-        if (shuffling) return
+    fun onShakeEnd() {
+        shaking = false
+        val s = session ?: return
+        if (quickAfterShake) completeSession(autoPickRemaining(s))
+    }
+
+    fun pickStick(slot: Int) {
+        val s = session ?: return
+        if (shaking || s.isComplete || s.isTaken(slot) || slot !in s.deck.indices) return
+        val next = pickSlot(s, slot)
+        onSessionChange(next)
+        revealingSlot = slot
+        revealNonce += 1
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) // subtle pop
+        vibrate(vibrator, 18L)
+        if (next.isComplete) completeSession(next)
+    }
+
+    fun autoPickRest() {
+        val s = session ?: return
+        if (shaking || s.isComplete) return
+        completeSession(autoPickRemaining(s))
+    }
+
+    fun resetAll() {
+        if (shaking) return
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        revealingSlot = null
+        onSessionChange(null)
         onSticksChange(null)
     }
 
@@ -350,17 +426,17 @@ fun DrawScreen(
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            // Stage: the 4 player cards (2×2 grid), or the shaking draw cup while a draw runs
+            // Stage: the shaking draw cup, the 5 fanned mystery sticks while picking, or the 2×2 grid
             AnimatedContent(
-                targetState = shuffling,
+                targetState = stageMode,
                 modifier = Modifier.fillMaxWidth(),
                 transitionSpec = {
-                    if (targetState) {
-                        // Cards → shaking cup: quick, snappy swap
+                    if (targetState == StageMode.CUP) {
+                        // Grid → shaking cup: quick, snappy swap
                         (fadeIn(tween(110)) + scaleIn(initialScale = 0.86f, animationSpec = tween(150))) togetherWith
                             (fadeOut(tween(100)) + scaleOut(targetScale = 0.94f, animationSpec = tween(100)))
                     } else {
-                        // Cup → drawn cards: springy reveal
+                        // Cup → sticks / drawn cards: springy reveal
                         (fadeIn(tween(180)) + scaleIn(
                             initialScale = 0.84f,
                             animationSpec = spring(
@@ -372,41 +448,62 @@ fun DrawScreen(
                     }
                 },
                 label = "drawStage"
-            ) { drawing ->
-                if (drawing) {
-                    DrawCupStage(
+            ) { mode ->
+                when (mode) {
+                    StageMode.CUP -> DrawCupStage(
                         drawToken = drawToken,
-                        onAnimationEnd = { finishDraw() },
+                        onAnimationEnd = { onShakeEnd() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(StageHeight)
                     )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                        for (row in 0 until 2) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                for (col in 0 until 2) {
-                                    val p = row * 2 + col
-                                    PlayerCard(
-                                        modifier = Modifier.weight(1f),
-                                        name = names[p],
-                                        stick = sticks?.getOrNull(p),
-                                        jokerScore = settings.jokerScore,
-                                        revealKey = revealKey,
-                                        editEnabled = !shuffling,
-                                        onEdit = { editing = p }
-                                    )
-                                }
-                            }
+                    StageMode.PICK -> {
+                        val s = session
+                        if (s != null) {
+                            PickRowStage(
+                                session = s,
+                                names = names,
+                                revealingSlot = revealingSlot,
+                                onPick = { slot -> pickStick(slot) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(StageHeight)
+                            )
+                        } else {
+                            Spacer(Modifier.fillMaxWidth().height(StageHeight))
                         }
                     }
+                    StageMode.GRID -> PlayerGrid(
+                        sticks = sticks,
+                        names = names,
+                        jokerScore = settings.jokerScore,
+                        popSignal = if (picking) 0 else revealKey,
+                        editEnabled = phase == DrawPhase.IDLE || phase == DrawPhase.COMPLETE,
+                        onEdit = { editing = it }
+                    )
                 }
             }
 
-            // Team pairing readout (or quiet prompt before the first draw)
+            // While picking, each pick lands on the player's card in the 2×2 grid right below the row
+            if (picking && session != null) {
+                val partial: List<Stick?> = List(PLAYER_COUNT) { p -> session.stickOf(p) }
+                PlayerGrid(
+                    sticks = partial,
+                    names = names,
+                    jokerScore = settings.jokerScore,
+                    popSignal = 0,
+                    editEnabled = false,
+                    highlightPlayer = session.turn,
+                    waiting = true,
+                    onEdit = {}
+                )
+            }
+
+            // Team pairing readout: progress while picking, pairing + leftover once complete
             PairingCard(
+                phase = phase,
                 sticks = sticks,
-                shuffling = shuffling,
+                session = session,
                 names = names,
                 jokerScore = settings.jokerScore
             )
@@ -419,8 +516,8 @@ fun DrawScreen(
 
             // Big tactile Draw button
             Button(
-                onClick = { startDraw() },
-                enabled = !shuffling,
+                onClick = { startDraw(quick = false) },
+                enabled = phase == DrawPhase.IDLE || phase == DrawPhase.COMPLETE,
                 modifier = Modifier.fillMaxWidth().height(72.dp),
                 shape = RoundedCornerShape(20.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -434,10 +531,11 @@ fun DrawScreen(
             ) {
                 Text(
                     str(
-                        when {
-                            shuffling -> R.string.draw_shuffling
-                            sticks == null -> R.string.draw_button
-                            else -> R.string.draw_again
+                        when (phase) {
+                            DrawPhase.SHAKING -> R.string.draw_shuffling
+                            DrawPhase.PICKING -> R.string.draw_picking
+                            DrawPhase.IDLE -> R.string.draw_button
+                            DrawPhase.COMPLETE -> R.string.draw_again
                         }
                     ),
                     fontSize = 24.sp,
@@ -447,19 +545,35 @@ fun DrawScreen(
                 )
             }
 
-            // Optional 1-tap hide/reset (clear colors before the next draw)
-            if (sticks != null) {
+            // Small secondary action: Quick Draw when idle/done, Auto-pick rest while picking
+            if (phase != DrawPhase.SHAKING) {
+                TextButton(
+                    onClick = { if (phase == DrawPhase.PICKING) autoPickRest() else startDraw(quick = true) },
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                    contentPadding = PaddingValues(0.dp)
+                ) {
+                    Text(
+                        str(if (phase == DrawPhase.PICKING) R.string.auto_pick_rest else R.string.quick_draw),
+                        color = Emerald,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // Optional 1-tap hide/reset (clears picks + colors, back to the resting cup)
+            if (sticks != null || session != null) {
                 OutlinedButton(
-                    onClick = { hideColors() },
-                    enabled = !shuffling,
+                    onClick = { resetAll() },
+                    enabled = !shaking,
                     modifier = Modifier.fillMaxWidth().height(42.dp),
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.5.dp, Emerald.copy(alpha = if (shuffling) 0.35f else 0.75f)),
+                    border = BorderStroke(1.5.dp, Emerald.copy(alpha = if (shaking) 0.35f else 0.75f)),
                     contentPadding = PaddingValues(0.dp)
                 ) {
                     Text(
                         str(R.string.reset_hide),
-                        color = Emerald.copy(alpha = if (shuffling) 0.4f else 1f),
+                        color = Emerald.copy(alpha = if (shaking) 0.4f else 1f),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -491,6 +605,242 @@ fun DrawScreen(
         )
     }
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Interactive pick: 5 fanned mystery sticks inside the emerald & gold stage
+// ─────────────────────────────────────────────────────────────────────────────
+
+@Composable
+private fun PickRowStage(
+    session: PickSession,
+    names: List<String>,
+    revealingSlot: Int?,
+    onPick: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val prompt = if (session.isComplete) {
+        str(R.string.pick_done)
+    } else {
+        str(R.string.pick_prompt, names.getOrElse(session.turn) { "" })
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(Brush.verticalGradient(listOf(Emerald, EmeraldDeep)))
+            .border(2.dp, Gold, RoundedCornerShape(20.dp))
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                prompt,
+                color = Gold,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                val center = (STICK_COUNT - 1) / 2f
+                for (slot in session.deck.indices) {
+                    val owner = session.picks.indexOf(slot) // player index, or -1 while still pickable
+                    val taken = owner >= 0
+                    val isRevealing = taken && revealingSlot == slot
+                    val rot = (slot - center) * 3.5f // gentle fan: -7°, -3.5°, 0°, +3.5°, +7°
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .graphicsLayer {
+                                rotationZ = rot
+                                transformOrigin = TransformOrigin(0.5f, 0.92f)
+                            },
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        when {
+                            isRevealing -> RevealedStick(
+                                stick = session.deck[slot],
+                                number = slot + 1,
+                                modifier = Modifier.fillMaxWidth().height(112.dp)
+                            )
+                            taken -> MysteryStickBack(
+                                number = slot + 1,
+                                ownerInitial = names.getOrElse(owner) { "" }.take(1),
+                                dim = true,
+                                modifier = Modifier.fillMaxWidth().height(112.dp)
+                            )
+                            session.isComplete -> MysteryStickBack(
+                                number = slot + 1,
+                                ownerInitial = null,
+                                dim = true,
+                                modifier = Modifier.fillMaxWidth().height(112.dp)
+                            )
+                            else -> MysteryStickBack(
+                                number = slot + 1,
+                                ownerInitial = null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(112.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onPick(slot) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Face-down wooden mystery stick: gold-rimmed back with its slot number (1..5) and a big gold ?. */
+@Composable
+private fun MysteryStickBack(
+    number: Int,
+    ownerInitial: String?,
+    modifier: Modifier = Modifier,
+    dim: Boolean = false
+) {
+    Box(
+        modifier = modifier
+            .graphicsLayer { alpha = if (dim) 0.42f else 1f }
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                Brush.verticalGradient(listOf(WoodLight, WoodMid, WoodDark)),
+                RoundedCornerShape(14.dp)
+            )
+            .border(2.dp, Gold, RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                Modifier.size(19.dp).clip(CircleShape).background(Gold),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("$number", color = Color(0xFF231A00), fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            if (ownerInitial == null) {
+                Text("?", color = Gold, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
+            } else {
+                Box(
+                    Modifier.size(23.dp).clip(CircleShape).border(1.5.dp, Gold, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(ownerInitial, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold)
+                }
+                Text("✓", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+            }
+        }
+    }
+}
+
+/** The brief spring reveal: the picked stick turns over in its color (Red / Green / Black Joker ★). */
+@Composable
+private fun RevealedStick(
+    stick: Stick,
+    number: Int,
+    modifier: Modifier = Modifier
+) {
+    val bg = when (stick) {
+        Stick.RED -> RedStick
+        Stick.GREEN -> GreenStick
+        Stick.JOKER -> JokerDark
+    }
+    val fg = if (stick == Stick.JOKER) Gold else Color.White
+    val glyph = when (stick) {
+        Stick.RED -> "🔴"
+        Stick.GREEN -> "🟢"
+        Stick.JOKER -> "★"
+    }
+    val labelRes = when (stick) {
+        Stick.RED -> R.string.stick_red
+        Stick.GREEN -> R.string.stick_green
+        Stick.JOKER -> R.string.stick_joker
+    }
+    val scale = remember { Animatable(0.72f) }
+    LaunchedEffect(Unit) {
+        scale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        )
+    }
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg, RoundedCornerShape(14.dp))
+            .border(2.5.dp, Gold, RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                Modifier.size(19.dp).clip(CircleShape).background(Gold),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("$number", color = Color(0xFF231A00), fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Text(glyph, color = fg, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+            Text(
+                str(labelRes),
+                color = fg,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/** The 2×2 player card grid (top stage when idle/complete, or below the row while picking). */
+@Composable
+private fun PlayerGrid(
+    sticks: List<Stick?>?,
+    names: List<String>,
+    jokerScore: Int,
+    popSignal: Int,
+    editEnabled: Boolean,
+    onEdit: (Int) -> Unit,
+    highlightPlayer: Int? = null,
+    waiting: Boolean = false
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        for (row in 0 until 2) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (col in 0 until 2) {
+                    val p = row * 2 + col
+                    PlayerCard(
+                        modifier = Modifier.weight(1f),
+                        name = names.getOrElse(p) { "" },
+                        stick = sticks?.getOrNull(p),
+                        jokerScore = jokerScore,
+                        popSignal = popSignal,
+                        editEnabled = editEnabled,
+                        highlighted = highlightPlayer == p,
+                        waiting = waiting,
+                        onEdit = { onEdit(p) }
+                    )
+                }
+            }
+        }
+    }
+}
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Top bar
@@ -587,29 +937,32 @@ private fun PlayerCard(
     name: String,
     stick: Stick?,
     jokerScore: Int,
-    revealKey: Int,
+    popSignal: Int,
     editEnabled: Boolean,
+    highlighted: Boolean = false,
+    waiting: Boolean = false,
     onEdit: () -> Unit
 ) {
     val bg: Color = when (stick) {
-        null -> CardWhite
+        null -> if (highlighted) HighlightBg else CardWhite
         Stick.RED -> RedStick
         Stick.GREEN -> GreenStick
         Stick.JOKER -> JokerDark
     }
-    val borderColor: Color = when (stick) {
-        null -> BorderSoft
-        Stick.RED -> RedStick
-        Stick.GREEN -> GreenStick
-        Stick.JOKER -> Gold
+    val borderColor: Color = when {
+        stick == Stick.RED -> RedStick
+        stick == Stick.GREEN -> GreenStick
+        stick == Stick.JOKER -> Gold
+        highlighted -> Gold
+        else -> BorderSoft
     }
     val fg: Color = if (stick == null) Ink else Color.White
-    val borderWidth = if (stick == Stick.JOKER) 2.dp else 1.5.dp
+    val borderWidth = if (stick == Stick.JOKER || highlighted) 2.5.dp else 1.5.dp
 
-    // Scale pop when a draw lands (revealKey increments once per completed draw).
+    // Scale pop when a draw lands (popSignal increments once per completed draw; 0 = no pop).
     val scale = remember { Animatable(1f) }
-    LaunchedEffect(revealKey) {
-        if (revealKey > 0) {
+    LaunchedEffect(popSignal) {
+        if (popSignal > 0) {
             scale.snapTo(0.84f)
             scale.animateTo(
                 targetValue = 1f,
@@ -633,7 +986,7 @@ private fun PlayerCard(
         shape = RoundedCornerShape(18.dp),
         color = bg,
         border = BorderStroke(borderWidth, borderColor),
-        shadowElevation = if (stick == null) 1.dp else 2.dp
+        shadowElevation = if (stick == null && !highlighted) 1.dp else 2.dp
     ) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -657,6 +1010,11 @@ private fun PlayerCard(
                 )
             }
             if (stick == null) {
+                val hint = when {
+                    highlighted -> str(R.string.pick_turn_hint)
+                    waiting -> str(R.string.pick_wait)
+                    else -> str(R.string.tap_to_edit)
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -665,15 +1023,21 @@ private fun PlayerCard(
                         modifier = Modifier
                             .size(20.dp)
                             .clip(CircleShape)
-                            .border(1.5.dp, BorderSoft, CircleShape),
+                            .border(1.5.dp, if (highlighted) Gold else BorderSoft, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("?", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "?",
+                            color = if (highlighted) Emerald else Muted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                     Text(
-                        str(R.string.tap_to_edit),
-                        color = Muted,
+                        hint,
+                        color = if (highlighted) Emerald else Muted,
                         fontSize = 10.5.sp,
+                        fontWeight = if (highlighted) FontWeight.Bold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -690,6 +1054,7 @@ private fun PlayerCard(
         }
     }
 }
+
 
 @Composable
 private fun StickBadge(stick: Stick) {
@@ -756,8 +1121,14 @@ private fun jokerSuffixText(score: Int): String {
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun PairingCard(sticks: List<Stick>?, shuffling: Boolean, names: List<String>, jokerScore: Int) {
-    val hasResult = sticks != null && !shuffling
+private fun PairingCard(
+    phase: DrawPhase,
+    sticks: List<Stick>?,
+    session: PickSession?,
+    names: List<String>,
+    jokerScore: Int
+) {
+    val hasResult = phase == DrawPhase.COMPLETE && sticks != null
     val jokerSuffix = jokerSuffixText(jokerScore)
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -771,11 +1142,18 @@ private fun PairingCard(sticks: List<Stick>?, shuffling: Boolean, names: List<St
             contentAlignment = Alignment.Center
         ) {
             when {
-                shuffling -> Text(
+                phase == DrawPhase.SHAKING -> Text(
                     str(R.string.draw_shuffling),
                     color = Emerald,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 16.sp,
+                    textAlign = TextAlign.Center
+                )
+                phase == DrawPhase.PICKING -> Text(
+                    str(R.string.pick_progress, session?.picks?.size ?: 0, PLAYER_COUNT),
+                    color = Emerald,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
                     textAlign = TextAlign.Center
                 )
                 sticks == null -> Row(
@@ -792,7 +1170,10 @@ private fun PairingCard(sticks: List<Stick>?, shuffling: Boolean, names: List<St
                         lineHeight = 18.sp
                     )
                 }
-                else -> {
+                else -> Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     val red = redTeamIndices(sticks)
                     val green = greenTeamIndices(sticks)
                     val annotated = buildAnnotatedString {
@@ -811,11 +1192,29 @@ private fun PairingCard(sticks: List<Stick>?, shuffling: Boolean, names: List<St
                         textAlign = TextAlign.Center,
                         lineHeight = 21.sp
                     )
+                    leftoverForSticks(sticks)?.let { leftover ->
+                        Text(
+                            str(R.string.pick_leftover, stickPlainLabel(leftover)),
+                            color = Muted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+/** "🔴 빨강" / "🟢 초록" / "★ 조커" — plain label for the leftover stick line. */
+@Composable
+private fun stickPlainLabel(stick: Stick): String = when (stick) {
+    Stick.RED -> "🔴 " + str(R.string.stick_red)
+    Stick.GREEN -> "🟢 " + str(R.string.stick_green)
+    Stick.JOKER -> "★ " + str(R.string.stick_joker)
+}
+
 
 /** e.g. "민수 · 🔴 ..." — names joined by dots, Joker prefixed with ⚫ and its team suffixed with the Joker score e.g. (+1) or (양파 +5). */
 private fun teamSideText(indices: List<Int>, sticks: List<Stick>, names: List<String>, jokerSuffix: String): String {
