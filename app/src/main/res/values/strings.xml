@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Golf Bbopgi</string>
+
+    <!-- Common -->
+    <string name="undo">Undo</string>
+    <string name="reset">Reset</string>
+    <string name="settlement">Settle</string>
+    <string name="settings">Settings</string>
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+    <string name="lang_ko">KO</string>
+    <string name="lang_en">EN</string>
+
+    <!-- Setup -->
+    <string name="setup_tagline">4-player draw betting · 18 holes</string>
+    <string name="setup_players">Players</string>
+    <string name="player_n">Player %1$d</string>
+    <string name="setup_money">Money</string>
+    <string name="setup_currency">Currency</string>
+    <string name="currency_krw">₩ KRW</string>
+    <string name="currency_usd">$ USD</string>
+    <string name="setup_buy_in">Buy-in (bank)</string>
+    <string name="setup_stake">Stake / hole</string>
+    <string name="setup_penalty">Penalty / bonus</string>
+    <string name="setup_stake_preview">Winning team (2 players) each get %1$s × multiplier; losing team (2 players) each pay %1$s × multiplier.</string>
+    <string name="setup_rules">Rules</string>
+    <string name="setup_joker">Black Joker score</string>
+    <string name="joker_bogey">Bogey (+1)</string>
+    <string name="joker_par">Par (0)</string>
+    <string name="joker_birdie">Birdie (-1)</string>
+    <string name="setup_joker_hint">The player who draws the Black Joker uses this score instead of their actual score for the team total.</string>
+    <string name="setup_oecd">OECD badge</string>
+    <string name="setup_oecd_desc">Once net profit reaches the buy-in (%1$s), the player earns the gold OECD badge and the 오빠시리즈 penalty buttons.</string>
+    <string name="setup_obba">오빠시리즈 penalty buttons</string>
+    <string name="preset_samsam">오빠삼삼해</string>
+    <string name="preset_samsam_desc">OB · Bunker · Triple+ · 3-Putt · Hazard</string>
+    <string name="preset_isang">오빠이상해</string>
+    <string name="preset_isang_desc">Adds Double bogey+</string>
+    <string name="preset_nado">나도</string>
+    <string name="preset_nado_desc">Tree · Cart path</string>
+    <string name="preset_dingdong">딩동댕 (bonus)</string>
+    <string name="preset_dingdong_desc">First on green · Nearest · Hole-in-one</string>
+    <string name="setup_penalty_rule">A penalty is paid by an OECD player and split among non-OECD players (or the other 3 if everyone else is OECD). A bonus is paid to the player by the other 3.</string>
+    <string name="setup_start">⛳ Start Round</string>
+    <string name="setup_resume">▶ Resume round · Hole %1$d</string>
+    <string name="setup_new_confirm_title">Start a new round?</string>
+    <string name="setup_new_confirm_msg">The current round record will be cleared.</string>
+    <string name="setup_new_confirm_ok">Start new</string>
+
+    <!-- Play -->
+    <string name="hole_of">Hole %1$d / 18</string>
+    <string name="multiplier_plain">×%1$d</string>
+    <string name="baepan_badge">Double ×%1$d!</string>
+    <string name="draw_button">🎲 Draw Colors</string>
+    <string name="draw_shuffling">Drawing...</string>
+    <string name="draw_hint">5 sticks (2 Red, 2 Green, 1 Black Joker) — draw 4</string>
+    <string name="redraw">Redraw</string>
+    <string name="stick_red">Red</string>
+    <string name="stick_green">Green</string>
+    <string name="stick_joker">Joker</string>
+    <string name="team_red">Red</string>
+    <string name="team_green">Green</string>
+    <string name="team_red_badge">🔴 Red</string>
+    <string name="team_green_badge">🟢 Green</string>
+    <string name="total_label">Total %1$s</string>
+    <string name="joker_actual_applied">actual %1$s → Joker %2$s</string>
+    <string name="result_red_win">🔴 Red team wins! Each +%1$s (×%2$d)</string>
+    <string name="result_green_win">🟢 Green team wins! Each +%1$s (×%2$d)</string>
+    <string name="result_tie">Tie! Carryover → next hole ×%1$d</string>
+    <string name="next_hole">Next Hole →</string>
+    <string name="finish_settle">Finish &amp; Settle →</string>
+    <string name="oecd_badge">OECD</string>
+    <string name="to_buyin">to buy-in %1$s</string>
+    <string name="score_eagle">Eagle</string>
+    <string name="score_birdie">Birdie</string>
+    <string name="score_par">Par</string>
+    <string name="score_bogey">Bogey</string>
+    <string name="score_double">Double</string>
+    <string name="score_triple">Triple</string>
+    <string name="score_quad">Quad+</string>
+    <string name="reset_title">Reset round?</string>
+    <string name="reset_msg">All hole records will be cleared and you will return to setup.</string>
+    <string name="reset_ok">Reset</string>
+    <string name="ev_ob">OB</string>
+    <string name="ev_bunker">Bunker</string>
+    <string name="ev_triple">Triple+</string>
+    <string name="ev_double">Double+</string>
+    <string name="ev_three_putt">3-Putt</string>
+    <string name="ev_hazard">Hazard</string>
+    <string name="ev_tree">Tree</string>
+    <string name="ev_cart_path">Path</string>
+    <string name="ev_first_green">1st Green</string>
+    <string name="ev_nearest">Nearest</string>
+    <string name="ev_hole_in_one">Hole-in-1</string>
+    <string name="snackbar_penalty">%1$s penalty %2$s → %3$s</string>
+    <string name="snackbar_bonus">%1$s bonus %2$s ← %3$s</string>
+
+    <!-- Settlement -->
+    <string name="settlement_title">18-Hole Settlement</string>
+    <string name="settlement_summary">Bank &amp; net result</string>
+    <string name="settlement_buyin">Buy-in %1$s</string>
+    <string name="settlement_vs_buyin">vs buy-in %1$s</string>
+    <string name="settlement_not_oecd">Not OECD</string>
+    <string name="settlement_transfers">Who pays whom</string>
+    <string name="settlement_no_transfers">No transfers needed.</string>
+    <string name="settlement_history">Hole by hole</string>
+    <string name="settlement_empty">No holes recorded yet.</string>
+    <string name="settlement_tie">Tie</string>
+    <string name="settlement_pending_carry">Hole 18 tied — carryover ×%1$d was not settled.</string>
+    <string name="settlement_share">💬 Share to KakaoTalk</string>
+    <string name="settlement_new_round">New Round</string>
+    <string name="settlement_share_chooser">Share settlement</string>
+    <string name="settlement_legend">⚫ = Joker (applied score)</string>
+    <string name="settlement_col_result">Result</string>
+    <string name="settlement_red_win_short">🔴 +%1$s</string>
+    <string name="settlement_green_win_short">🟢 +%1$s</string>
+    <string name="settlement_actual_short">act %1$s</string>
+
+    <!-- Share -->
+    <string name="share_header">⛳ Golf Bbopgi — 18-hole settlement</string>
+    <string name="share_config">Buy-in %1$s · Stake %2$s · Penalty %3$s · Joker %4$s</string>
+    <string name="share_tie">Tie → carryover</string>
+    <string name="share_win_red">🔴 win +%1$s</string>
+    <string name="share_win_green">🟢 win +%1$s</string>
+    <string name="share_joker">(Joker %1$s)</string>
+    <string name="share_final">💰 Final (buy-in %1$s)</string>
+    <string name="share_transfers">Transfers:</string>
+    <string name="share_transfer">%1$s → %2$s  %3$s</string>
+    <string name="share_hole">%1$dH</string>
+</resources>
