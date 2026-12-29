@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">골프 뽑기</string>
+
+    <!-- Common -->
+    <string name="undo">되돌리기</string>
+    <string name="reset">초기화</string>
+    <string name="settlement">정산</string>
+    <string name="settings">설정</string>
+    <string name="cancel">취소</string>
+    <string name="back">뒤로</string>
+    <string name="lang_ko">KO</string>
+    <string name="lang_en">EN</string>
+
+    <!-- Setup -->
+    <string name="setup_tagline">4인 색깔 뽑기 내기 · 18홀</string>
+    <string name="setup_players">플레이어</string>
+    <string name="player_n">플레이어 %1$d</string>
+    <string name="setup_money">금액</string>
+    <string name="setup_currency">통화</string>
+    <string name="currency_krw">₩ 원</string>
+    <string name="currency_usd">$ 달러</string>
+    <string name="setup_buy_in">회비 (은행)</string>
+    <string name="setup_stake">홀당 금액</string>
+    <string name="setup_penalty">벌금 / 보너스</string>
+    <string name="setup_stake_preview">이긴 팀 2명이 각각 %1$s × 배판을 받고, 진 팀 2명이 각각 %1$s × 배판을 냅니다.</string>
+    <string name="setup_rules">규칙</string>
+    <string name="setup_joker">검정 조커 점수</string>
+    <string name="joker_bogey">보기 (+1)</string>
+    <string name="joker_par">파 (0)</string>
+    <string name="joker_birdie">버디 (-1)</string>
+    <string name="setup_joker_hint">검정 조커를 뽑은 플레이어는 실제 스코어 대신 이 점수로 팀 합계에 반영됩니다.</string>
+    <string name="setup_oecd">OECD 배지</string>
+    <string name="setup_oecd_desc">순이익이 회비(%1$s) 이상이 되면 골드 OECD 배지와 오빠시리즈 벌금 버튼이 열립니다.</string>
+    <string name="setup_obba">오빠시리즈 벌금 버튼</string>
+    <string name="preset_samsam">오빠삼삼해</string>
+    <string name="preset_samsam_desc">오비 · 벙커 · 트리플+ · 쓰리퍼팅 · 해저드</string>
+    <string name="preset_isang">오빠이상해</string>
+    <string name="preset_isang_desc">더블보기 이상 추가</string>
+    <string name="preset_nado">나도</string>
+    <string name="preset_nado_desc">나무 · 도로</string>
+    <string name="preset_dingdong">딩동댕 (보너스)</string>
+    <string name="preset_dingdong_desc">최초 온그린 · 니어리스트 · 홀인원</string>
+    <string name="setup_penalty_rule">벌금은 OECD 플레이어가 내고 비OECD 플레이어(없으면 나머지 3명)에게 나눠 받습니다. 보너스는 나머지 3명이 해당 플레이어에게 냅니다.</string>
+    <string name="setup_start">⛳ 라운드 시작</string>
+    <string name="setup_resume">▶ 이어서 하기 · %1$d홀</string>
+    <string name="setup_new_confirm_title">새로 시작할까요?</string>
+    <string name="setup_new_confirm_msg">지금까지 기록한 라운드가 모두 지워집니다.</string>
+    <string name="setup_new_confirm_ok">새로 시작</string>
+
+    <!-- Play -->
+    <string name="hole_of">%1$d홀 / 18홀</string>
+    <string name="multiplier_plain">×%1$d</string>
+    <string name="baepan_badge">배판 ×%1$d!</string>
+    <string name="draw_button">🎲 색깔 뽑기</string>
+    <string name="draw_shuffling">뽑는 중...</string>
+    <string name="draw_hint">빨강 2 · 초록 2 · 검정 조커 1 — 5개 중 4개 뽑기</string>
+    <string name="redraw">다시 뽑기</string>
+    <string name="stick_red">빨강</string>
+    <string name="stick_green">초록</string>
+    <string name="stick_joker">조커</string>
+    <string name="team_red">레드</string>
+    <string name="team_green">그린</string>
+    <string name="team_red_badge">🔴 레드</string>
+    <string name="team_green_badge">🟢 그린</string>
+    <string name="total_label">합계 %1$s</string>
+    <string name="joker_actual_applied">실제 %1$s → 조커 %2$s</string>
+    <string name="result_red_win">🔴 레드 팀 승리! 각 +%1$s (×%2$d)</string>
+    <string name="result_green_win">🟢 그린 팀 승리! 각 +%1$s (×%2$d)</string>
+    <string name="result_tie">무승부! 배판 → 다음 홀 ×%1$d</string>
+    <string name="next_hole">다음 홀로 →</string>
+    <string name="finish_settle">라운드 종료 · 정산 →</string>
+    <string name="oecd_badge">OECD</string>
+    <string name="to_buyin">회비까지 %1$s</string>
+    <string name="score_eagle">이글</string>
+    <string name="score_birdie">버디</string>
+    <string name="score_par">파</string>
+    <string name="score_bogey">보기</string>
+    <string name="score_double">더블</string>
+    <string name="score_triple">트리플</string>
+    <string name="score_quad">쿼드+</string>
+    <string name="reset_title">라운드를 초기화할까요?</string>
+    <string name="reset_msg">모든 홀 기록이 지워지고 설정 화면으로 돌아갑니다.</string>
+    <string name="reset_ok">초기화</string>
+    <string name="ev_ob">오비</string>
+    <string name="ev_bunker">빠</string>
+    <string name="ev_triple">삼</string>
+    <string name="ev_double">더블+</string>
+    <string name="ev_three_putt">3퍼트</string>
+    <string name="ev_hazard">해저드</string>
+    <string name="ev_tree">나무</string>
+    <string name="ev_cart_path">도로</string>
+    <string name="ev_first_green">온그린</string>
+    <string name="ev_nearest">니어</string>
+    <string name="ev_hole_in_one">홀인원</string>
+    <string name="snackbar_penalty">%1$s 벌금 %2$s → %3$s</string>
+    <string name="snackbar_bonus">%1$s 보너스 %2$s ← %3$s</string>
+
+    <!-- Settlement -->
+    <string name="settlement_title">18홀 정산</string>
+    <string name="settlement_summary">은행 정산</string>
+    <string name="settlement_buyin">회비 %1$s</string>
+    <string name="settlement_vs_buyin">회비 대비 %1$s</string>
+    <string name="settlement_not_oecd">비OECD</string>
+    <string name="settlement_transfers">송금 정산</string>
+    <string name="settlement_no_transfers">송금할 금액이 없습니다.</string>
+    <string name="settlement_history">홀별 기록</string>
+    <string name="settlement_empty">아직 기록된 홀이 없습니다.</string>
+    <string name="settlement_tie">무승부</string>
+    <string name="settlement_pending_carry">18홀 무승부 — 배판 ×%1$d은 정산되지 않았습니다.</string>
+    <string name="settlement_share">💬 카카오톡 단톡방 공유</string>
+    <string name="settlement_new_round">새 라운드</string>
+    <string name="settlement_share_chooser">정산 공유</string>
+    <string name="settlement_legend">⚫ = 조커 (적용 점수)</string>
+    <string name="settlement_col_result">결과</string>
+    <string name="settlement_red_win_short">🔴 +%1$s</string>
+    <string name="settlement_green_win_short">🟢 +%1$s</string>
+    <string name="settlement_actual_short">실제 %1$s</string>
+
+    <!-- Share -->
+    <string name="share_header">⛳ 골프 뽑기 18홀 정산</string>
+    <string name="share_config">회비 %1$s · 홀당 %2$s · 벌금 %3$s · 조커 %4$s</string>
+    <string name="share_tie">무승부 → 배판</string>
+    <string name="share_win_red">🔴 승 +%1$s</string>
+    <string name="share_win_green">🟢 승 +%1$s</string>
+    <string name="share_joker">(조커 %1$s)</string>
+    <string name="share_final">💰 최종 정산 (회비 %1$s)</string>
+    <string name="share_transfers">송금:</string>
+    <string name="share_transfer">%1$s → %2$s  %3$s</string>
+    <string name="share_hole">%1$d홀</string>
+</resources>
