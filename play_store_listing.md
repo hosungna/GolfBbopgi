@@ -1,6 +1,6 @@
-# 골프 뽑기 (Golf Bbopgi) — Play Store listing (v1.0.3)
+# 골프 뽑기 (Golf Bbopgi) — Play Store listing (v1.0.4)
 
-**App ID:** `com.hosungna.golfbbopgi` · **Category:** Sports · **Price:** Free with ads · **Version:** 1.0.3 (versionCode 4)
+**App ID:** `com.hosungna.golfbbopgi` · **Category:** Sports · **Price:** Free with ads · **Version:** 1.0.4 (versionCode 5)
 
 ## App name (30 chars max)
 - Korean: `골프 뽑기 - 색깔 뽑기 골프 내기` (19 chars)
@@ -25,6 +25,7 @@
 
 [주요 기능]
 • 한 화면에서 끝나는 초간단 뽑기 — 큰 [뽑기] 버튼 하나
+• 뽑기를 누르면 뽑기 통이 약 0.8초간 흔들리며 막대가 튀어나와 결과를 보여줍니다
 • 플레이어 이름을 눌러서 수정, 자동 저장되어 단골 4인조 그대로 사용
 • 최근 뽑기 기록 10개 보기 · 지우기
 • 한국어 / English 실시간 전환
@@ -52,6 +53,7 @@ HOW IT PLAYS
 
 FEATURES
 • One super-simple screen with a big tactile Draw button
+• Tap Draw and the draw-stick cup shakes for ~0.8s before the sticks pop out and the teams show
 • Tap any player card to edit names — saved automatically for your regular foursome
 • Recent draws history (last 10) with Clear
 • KO / EN live switch
