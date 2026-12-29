@@ -3,8 +3,10 @@ package com.hosungna.golfbbopgi
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.HapticFeedbackConstants
@@ -62,7 +64,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,10 +79,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -122,6 +126,22 @@ private val JokerDark = Color(0xFF1C1C1C)
 
 /** Host (Activity) context, kept outside the in-app localized context override. */
 val LocalHostContext = staticCompositionLocalOf<Context> { error("Host context not provided") }
+
+/**
+ * Every visible label is read through this wrapper, built from a Context resolved for the
+ * chosen in-app language (KO/EN) — never through Compose's stringResource resource cache.
+ */
+class LocalizedStrings(private val res: Resources) {
+    fun get(id: Int, vararg args: Any): String =
+        if (args.isEmpty()) res.getString(id) else res.getString(id, *args)
+}
+
+val LocalStrings = staticCompositionLocalOf<LocalizedStrings> { error("Localized strings not provided") }
+
+/** Composable shorthand: the string for the active in-app language (KO or EN). */
+@Composable
+@ReadOnlyComposable
+fun str(id: Int, vararg args: Any): String = LocalStrings.current.get(id, *args)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -200,16 +220,34 @@ fun GolfBbopgiApp() {
     }
 }
 
-/** Wraps content in a Context configured with the chosen app language so stringResource switches live. */
+/**
+ * Wraps the UI in the chosen in-app language (KO or EN) so it switches live on every phone:
+ *  - the Configuration carries the explicit Locale AND LocaleList and is provided via both
+ *    LocalConfiguration and LocalContext (the stringResource helper reads LocalConfiguration),
+ *  - every label goes through LocalStrings (Resources.getString on the localized context),
+ *  - key(lang) discards the previous language's composition so no remembered text survives.
+ */
 @Composable
 fun LocalizedContent(lang: Lang, content: @Composable () -> Unit) {
-    val context = LocalContext.current
-    val localized = remember(lang, context) {
-        val config = Configuration(context.resources.configuration)
-        config.setLocale(Locale.forLanguageTag(lang.code))
-        context.createConfigurationContext(config)
+    val hostContext = LocalHostContext.current
+    val config = remember(lang, hostContext) {
+        val locale = if (lang == Lang.KO) Locale.KOREAN else Locale.ENGLISH
+        Configuration(hostContext.resources.configuration).apply {
+            setLocale(locale)
+            setLocales(LocaleList(locale))
+        }
     }
-    CompositionLocalProvider(LocalContext provides localized) { content() }
+    val localized = remember(lang, hostContext, config) {
+        hostContext.createConfigurationContext(config)
+    }
+    val strings = remember(localized) { LocalizedStrings(localized.resources) }
+    CompositionLocalProvider(
+        LocalContext provides localized,
+        LocalConfiguration provides config,
+        LocalStrings provides strings
+    ) {
+        key(lang) { content() }
+    }
 }
 
 private fun loadSettings(prefs: SharedPreferences): AppSettings {
@@ -245,7 +283,7 @@ fun DrawScreen(
     val scope = rememberCoroutineScope()
 
     val names = (0 until PLAYER_COUNT).map { i ->
-        settings.names.getOrNull(i)?.takeIf { it.isNotBlank() } ?: ctx.getString(R.string.player_n, i + 1)
+        settings.names.getOrNull(i)?.takeIf { it.isNotBlank() } ?: str(R.string.player_n, i + 1)
     }
 
     var shuffling by remember { mutableStateOf(false) }
@@ -356,7 +394,7 @@ fun DrawScreen(
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp, pressedElevation = 1.dp)
             ) {
                 Text(
-                    stringResource(
+                    str(
                         when {
                             shuffling -> R.string.draw_shuffling
                             sticks == null -> R.string.draw_button
@@ -381,7 +419,7 @@ fun DrawScreen(
                     contentPadding = PaddingValues(0.dp)
                 ) {
                     Text(
-                        stringResource(R.string.reset_hide),
+                        str(R.string.reset_hide),
                         color = Emerald.copy(alpha = if (shuffling) 0.4f else 1f),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
@@ -403,7 +441,7 @@ fun DrawScreen(
     editing?.let { idx ->
         EditNameDialog(
             initial = settings.names.getOrElse(idx) { "" },
-            defaultLabel = ctx.getString(R.string.player_n, idx + 1),
+            defaultLabel = str(R.string.player_n, idx + 1),
             onSave = { newName ->
                 val list = settings.names.toMutableList()
                 while (list.size < PLAYER_COUNT) list.add("")
@@ -431,7 +469,7 @@ private fun TopBar(lang: Lang, onLangChange: (Lang) -> Unit, onHistoryClick: () 
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                stringResource(R.string.app_name),
+                str(R.string.app_name),
                 color = Color.White,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 21.sp,
@@ -439,14 +477,14 @@ private fun TopBar(lang: Lang, onLangChange: (Lang) -> Unit, onHistoryClick: () 
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                stringResource(R.string.tagline),
+                str(R.string.tagline),
                 color = Gold,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1
             )
         }
-        TopBarIcon(Icons.AutoMirrored.Filled.ListIcon, stringResource(R.string.history_title), enabled = true) { onHistoryClick() }
+        TopBarIcon(Icons.AutoMirrored.Filled.ListIcon, str(R.string.history_title), enabled = true) { onHistoryClick() }
         Spacer(Modifier.width(4.dp))
         LangToggle(lang, onLangChange)
     }
@@ -490,7 +528,7 @@ private fun LangToggle(lang: Lang, onChange: (Lang) -> Unit) {
                     .padding(horizontal = 7.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = stringResource(if (option == Lang.KO) R.string.lang_ko else R.string.lang_en),
+                    text = str(if (option == Lang.KO) R.string.lang_ko else R.string.lang_en),
                     color = if (selected) Color(0xFF1B1300) else Color.White,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 11.sp
@@ -574,7 +612,7 @@ private fun PlayerCard(
                 )
                 Icon(
                     Icons.Default.Edit,
-                    contentDescription = stringResource(R.string.edit_name_title),
+                    contentDescription = str(R.string.edit_name_title),
                     tint = fg.copy(alpha = 0.7f),
                     modifier = Modifier.size(15.dp)
                 )
@@ -594,7 +632,7 @@ private fun PlayerCard(
                         Text("?", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                     Text(
-                        stringResource(R.string.tap_to_edit),
+                        str(R.string.tap_to_edit),
                         color = Muted,
                         fontSize = 10.5.sp,
                         maxLines = 1,
@@ -622,19 +660,19 @@ private fun StickBadge(stick: Stick) {
     val fg: Color
     when (stick) {
         Stick.RED -> {
-            label = "🔴 " + stringResource(R.string.stick_red)
+            label = "🔴 " + str(R.string.stick_red)
             bg = Color.White.copy(alpha = 0.18f)
             border = Color.White.copy(alpha = 0.55f)
             fg = Color.White
         }
         Stick.GREEN -> {
-            label = "🟢 " + stringResource(R.string.stick_green)
+            label = "🟢 " + str(R.string.stick_green)
             bg = Color.White.copy(alpha = 0.18f)
             border = Color.White.copy(alpha = 0.55f)
             fg = Color.White
         }
         else -> {
-            label = "⭐ " + stringResource(R.string.stick_joker)
+            label = "⭐ " + str(R.string.stick_joker)
             bg = Gold
             border = Gold
             fg = Color(0xFF231A00)
@@ -657,7 +695,7 @@ private fun JokerScorePill(jokerScore: Int) {
     Surface(shape = RoundedCornerShape(9.dp), color = Color(0xFF2A2A2A), border = BorderStroke(1.2.dp, Gold)) {
         Text(
             // +5 uses the compact label ("양파 +5" / "Max +5") so badge + pill always fit a half-width card.
-            stringResource(jokerScoreChipRes(jokerScore)),
+            str(jokerScoreChipRes(jokerScore)),
             fontSize = 11.sp,
             fontWeight = FontWeight.ExtraBold,
             color = Gold,
@@ -670,7 +708,7 @@ private fun JokerScorePill(jokerScore: Int) {
 /** Suffix shown in parentheses after the Joker team: "+1", "0" … and the named "양파 +5" / "Double Par +5" for +5. */
 @Composable
 private fun jokerSuffixText(score: Int): String {
-    val doubleParLabel = stringResource(R.string.joker_double_par)
+    val doubleParLabel = str(R.string.joker_double_par)
     return jokerScoreSuffix(score, doubleParLabel)
 }
 
@@ -695,14 +733,14 @@ private fun PairingCard(sticks: List<Stick>?, shuffling: Boolean, names: List<St
         ) {
             when {
                 shuffling -> Text(
-                    stringResource(R.string.draw_shuffling),
+                    str(R.string.draw_shuffling),
                     color = Emerald,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 16.sp,
                     textAlign = TextAlign.Center
                 )
                 sticks == null -> Text(
-                    stringResource(R.string.draw_prompt),
+                    str(R.string.draw_prompt),
                     color = Muted,
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center,
@@ -760,7 +798,7 @@ private fun JokerScoreCard(selected: Int, onSelect: (Int) -> Unit) {
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Text(
-                stringResource(R.string.joker_score_label),
+                str(R.string.joker_score_label),
                 color = Emerald,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 13.sp
@@ -790,7 +828,7 @@ private fun JokerScoreRow(scores: List<Int>, selected: Int, onSelect: (Int) -> U
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
-                        stringResource(jokerScoreChipRes(score)),
+                        str(jokerScoreChipRes(score)),
                         color = if (isSelected) Color.White else Ink,
                         fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                         fontSize = 11.5.sp,
@@ -820,7 +858,7 @@ private fun EditNameDialog(
         containerColor = CardWhite,
         title = {
             Text(
-                stringResource(R.string.edit_name_title),
+                str(R.string.edit_name_title),
                 color = Emerald,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 17.sp
@@ -840,12 +878,12 @@ private fun EditNameDialog(
                 onSave(text.trim().take(12))
                 onDismiss()
             }) {
-                Text(stringResource(R.string.save), color = Emerald, fontWeight = FontWeight.ExtraBold)
+                Text(str(R.string.save), color = Emerald, fontWeight = FontWeight.ExtraBold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel), color = Muted)
+                Text(str(R.string.cancel), color = Muted)
             }
         }
     )
@@ -869,7 +907,7 @@ private fun HistorySheet(history: List<DrawRecord>, onClear: () -> Unit, onDismi
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    stringResource(R.string.history_title),
+                    str(R.string.history_title),
                     color = Emerald,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 17.sp,
@@ -877,13 +915,13 @@ private fun HistorySheet(history: List<DrawRecord>, onClear: () -> Unit, onDismi
                 )
                 if (history.isNotEmpty()) {
                     TextButton(onClick = onClear) {
-                        Text(stringResource(R.string.history_clear), color = RedStick, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(str(R.string.history_clear), color = RedStick, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
             if (history.isEmpty()) {
                 Text(
-                    stringResource(R.string.history_empty),
+                    str(R.string.history_empty),
                     color = Muted,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 22.dp)
@@ -905,7 +943,7 @@ private fun HistoryRow(rec: DrawRecord) {
     val jokerSuffix = jokerSuffixText(rec.jokerScore)
     Column(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
-            formatTime(rec.timeMillis),
+            formatTime(rec.timeMillis, LocalConfiguration.current.locales[0]),
             fontSize = 10.5.sp,
             color = Muted,
             fontWeight = FontWeight.Medium
@@ -933,10 +971,10 @@ private fun HistoryRow(rec: DrawRecord) {
     }
 }
 
-private fun formatTime(millis: Long): String {
+private fun formatTime(millis: Long, locale: Locale): String {
     if (millis <= 0L) return ""
     return try {
-        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault()).format(Date(millis))
+        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale).format(Date(millis))
     } catch (_: Exception) {
         ""
     }
